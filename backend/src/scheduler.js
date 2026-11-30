@@ -479,17 +479,38 @@ function startDailyBackupChecker() {
       const result = await BackupService.createDbBackup();
 
       if (result.errors.length) {
-        // Хотя бы одна БД не забэкапилась — сутки не закрываем, повторим позже.
         const summary = result.errors.map((e) => `${e.label}: ${e.message}`).join('; ');
-        const err = new Error(`Автобэкап: часть БД не удалось сохранить — ${summary}`);
-        console.error('[SCHEDULER]', err.message);
-        backupGate.onFailure();
-        NotificationService.logServerError('scheduler.backup', err, {
-          created: result.created.length,
-          skipped: result.skipped,
-          errors: result.errors,
-        });
+        const isAllTransient = result.errors.every((e) =>
+          /SQLITE_LOCKED|SQLITE_BUSY/i.test(e.message)
+        );
+
+        if (isAllTransient && result.created.length > 0) {
+          // Частичный успех: что-то сохранилось, что-то — транзиентная блокировка.
+          // НЕ закрываем сутки — повторим позже. Логируем как warn (без push).
+          console.warn(
+            `[SCHEDULER] Автобэкап: частичный (${result.created.length} создано, ` +
+            `${result.errors.length} с блокировкой): ${summary}. Повтор позже.`
+          );
+          backupGate.onFailure();
+          NotificationService.logServerError(
+            'scheduler.backup.partial',
+            new Error(summary),
+            { created: result.created.length, errors: result.errors },
+            'warn'   // ← warn — без push
+          );
+        } else {
+          // Хотя бы одна реальная ошибка (не блокировка) — эскалируем
+          const err = new Error(`Автобэкап: часть БД не удалось сохранить — ${summary}`);
+          console.error('[SCHEDULER]', err.message);
+          backupGate.onFailure();
+          NotificationService.logServerError('scheduler.backup', err, {
+            created: result.created.length,
+            skipped: result.skipped,
+            errors: result.errors,
+          });
+        }
       } else {
+        // Полный успех — как раньше
         console.log(
           `[SCHEDULER] Автобэкап завершён: создано ${result.created.length}, пропущено ${result.skipped.length}`
         );
@@ -763,12 +784,12 @@ async function runAwaitingDeliverReminder(storeId, delayHours, options = {}) {
         if (result.revoked) {
           revoked += 1;
           console.log(
-            `[CANCEL][store ${storeId}] Заказ ${orderId} отменён — заработок ${result.amount} руб. сторнирован (${userName || userId})`
+            `[REMINDER][store ${storeId}] Заказ ${orderId} отменён — заработок ${result.amount} руб. сторнирован (${userName || userId})`
           );
           try {
             OrderService.forgetOrderState(storeId, orderId);
           } catch (forgetErr) {
-            console.warn(`[CANCEL][store ${storeId}] forgetOrderState(${orderId}):`, forgetErr.message);
+            console.warn(`[REMINDER][store ${storeId}] forgetOrderState(${orderId}):`, forgetErr.message);
           }
 
           // === ВОЗВРАТ СПИСАННОГО В ХРАНИЛИЩЕ ===
@@ -786,7 +807,7 @@ async function runAwaitingDeliverReminder(storeId, delayHours, options = {}) {
               const restoredCount = await StoredReturnsService.restoreForOrder(orderId, storeId);
               if (restoredCount > 0) {
                 console.log(
-                  `[CANCEL][store ${storeId}] Заказ ${orderId}: возвращено в хранилище ${restoredCount} партий`
+                  `[REMINDER][store ${storeId}] Заказ ${orderId}: возвращено в хранилище ${restoredCount} партий`
                 );
                 try {
                   await NotificationService.notifyUser(
@@ -820,7 +841,7 @@ async function runAwaitingDeliverReminder(storeId, delayHours, options = {}) {
                   );
                 } catch (notifyErr) {
                   console.warn(
-                    `[CANCEL][store ${storeId}] notify stored_return_restored (${orderId}):`,
+                    `[REMINDER][store ${storeId}] notify stored_return_restored (${orderId}):`,
                     notifyErr.message
                   );
                 }
@@ -828,7 +849,7 @@ async function runAwaitingDeliverReminder(storeId, delayHours, options = {}) {
             }
           } catch (restoreErr) {
             console.error(
-              `[CANCEL][store ${storeId}] restoreForOrder(${orderId}) упал:`,
+              `[REMINDER][store ${storeId}] restoreForOrder(${orderId}) упал:`,
               restoreErr.message
             );
             NotificationService.logServerError(
@@ -1107,7 +1128,7 @@ function startModelsMaintenanceChecker() {
       const removed = StorageService.cleanCache();
       const pruned = await OfferModel.pruneExpiredTokens();
       const tasksCleanup = ModelDownloadTaskService.cleanup();
-      
+
       if (removed || pruned || tasksCleanup.removed || tasksCleanup.failed) {
         console.log(
           `[SCHEDULER] Обслуживание моделей: удалено ${removed} файл(ов) кэша, ` +
@@ -1302,6 +1323,51 @@ function stopChatAutoClose() {
   isChatAutoCloseRunning = false;
 }
 
+// ============================================================================
+//  13. АВТО-ОЧИСТКА UPLOADS (глобально, ежечастно)
+// ============================================================================
+
+let uploadsCleanupInterval = null;
+
+function startUploadsCleanup() {
+  if (uploadsCleanupInterval) clearInterval(uploadsCleanupInterval);
+  const fs = require('fs');
+  const path = require('path');
+  const uploadsDir = path.resolve(__dirname, '../uploads');
+  const cutoffMs = 60 * 60 * 1000; // 1 час
+
+  uploadsCleanupInterval = setInterval(() => {
+    try {
+      if (!fs.existsSync(uploadsDir)) return;
+      const now = Date.now();
+      const files = fs.readdirSync(uploadsDir);
+      let removed = 0;
+      for (const f of files) {
+        const fp = path.join(uploadsDir, f);
+        try {
+          const st = fs.statSync(fp);
+          if (now - st.mtimeMs > cutoffMs) {
+            fs.unlinkSync(fp);
+            removed++;
+          }
+        } catch { /* ignore */ }
+      }
+      if (removed > 0) {
+        console.log(`[SCHEDULER] uploads/: удалено ${removed} брошенных файлов`);
+      }
+    } catch (err) {
+      console.warn('[SCHEDULER] uploads cleanup:', err.message);
+    }
+  }, 60 * 60 * 1000);
+}
+
+function stopUploadsCleanup() {
+  if (uploadsCleanupInterval) {
+    clearInterval(uploadsCleanupInterval);
+    uploadsCleanupInterval = null;
+  }
+}
+
 /**
  * Остановить ВСЕ таймеры планировщика. Идемпотентно.
  * Вызывается из graceful shutdown в server.js. In-flight итерации
@@ -1323,6 +1389,7 @@ function stopAll() {
   try { stopGuestCleanupChecker(); } catch { /* ignore */ }
   try { stopChatOrphanCleanup(); } catch { /* ignore */ }
   try { stopChatAutoClose(); } catch { /* ignore */ }
+  try { stopUploadsCleanup(); } catch { /* ignore */ }
   console.log('[SCHEDULER] Все таймеры остановлены');
 }
 
@@ -1380,6 +1447,9 @@ module.exports = {
   startChatAutoClose,
   stopChatAutoClose,
   runChatAutoClose,
+
+  startUploadsCleanup,
+  stopUploadsCleanup,
 
   stopAll,
 };

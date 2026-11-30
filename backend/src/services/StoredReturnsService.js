@@ -79,8 +79,7 @@ class StoredReturnsService {
       }
     }
 
-    // 2. barcode — ВСЕГДА только returns-N.db (единственный источник истины).
-    //    В Ozon API не ходим, запись не создаём.
+    // 2. barcode — ВСЕГДА только returns-N.db (Ozon API не вызываем)
     if (isBarcode) {
       const byBarcode = await returnsDb.all(
         'SELECT * FROM returns WHERE barcode = ?', raw
@@ -99,50 +98,65 @@ class StoredReturnsService {
         if (row.resolution_status === 'skip') {
           return { ok: false, reason: row.resolution_reason || 'skip', barcode: raw };
         }
+        // Defensive: даже если status='ready', без offer_id запись бесполезна
+        if (!row.offer_id) {
+          return {
+            ok: false, reason: 'no_offer_id_in_returns',
+            barcode: raw, sku: row.sku,
+          };
+        }
         return {
           ok: true, source: 'barcode',
           offer_id: row.offer_id, sku: row.sku, barcode: row.barcode,
           cargo_box_id: row.cargo_box_id, product_name: row.product_name,
         };
       }
-      // barcode не найден в кэше — не создаём запись, не ходим в API
       return { ok: false, reason: 'barcode_not_in_cache', barcode: raw };
     }
 
-    // 3. lozon_id — только для одиночного addManual
+    // 3. lozon_id — только для одиночного addManual (allowOzonApi=true)
     if (isLozon) {
       if (!allowOzonApi) {
         return { ok: false, reason: 'lozon_not_supported_in_bulk', lozon: raw };
       }
       try {
         const box = await LozonResolver.resolveCargoBoxId(raw, { storeId });
-        if (box && box.cargo_box_id) {
-          const byCargo = await returnsDb.all(
-            'SELECT * FROM returns WHERE cargo_box_id = ?', box.cargo_box_id
-          );
-          if (byCargo.length === 0) {
-            return { ok: false, reason: 'cargo_box_not_in_cache', cargo_box_id: box.cargo_box_id };
-          }
-          if (byCargo.length > 1) {
-            const offerIds = Array.from(new Set(
-              byCargo.map((r) => r.offer_id).filter(Boolean)
-            ));
-            return {
-              ok: false, reason: 'multiple_products_in_return',
-              cargo_box_id: box.cargo_box_id, offer_ids: offerIds,
-            };
-          }
-          const row = byCargo[0];
-          if (row.resolution_status === 'skip') {
-            return { ok: false, reason: row.resolution_reason || 'skip' };
-          }
+        if (!box || !box.cargo_box_id) {
+          return { ok: false, reason: 'lozon_not_found_in_ozon', lozon: raw };
+        }
+
+        const byCargo = await returnsDb.all(
+          'SELECT * FROM returns WHERE cargo_box_id = ?', box.cargo_box_id
+        );
+        if (byCargo.length === 0) {
           return {
-            ok: true, source: 'lozon_id',
-            offer_id: row.offer_id, sku: row.sku, barcode: row.barcode,
-            cargo_box_id: box.cargo_box_id, product_name: row.product_name,
+            ok: false, reason: 'cargo_box_not_in_cache',
+            cargo_box_id: box.cargo_box_id,
           };
         }
-        return { ok: false, reason: 'lozon_not_found_in_ozon', lozon: raw };
+        if (byCargo.length > 1) {
+          const offerIds = Array.from(new Set(
+            byCargo.map((r) => r.offer_id).filter(Boolean)
+          ));
+          return {
+            ok: false, reason: 'multiple_products_in_return',
+            cargo_box_id: box.cargo_box_id, offer_ids: offerIds,
+          };
+        }
+
+        const row = byCargo[0];
+        if (row.resolution_status === 'skip') {
+          return { ok: false, reason: row.resolution_reason || 'skip' };
+        }
+        // ← NEW: та же защита от ready+null offer_id
+        if (!row.offer_id) {
+          return { ok: false, reason: 'no_offer_id_in_returns', sku: row.sku };
+        }
+        return {
+          ok: true, source: 'lozon_id',
+          offer_id: row.offer_id, sku: row.sku, barcode: row.barcode,
+          cargo_box_id: box.cargo_box_id, product_name: row.product_name,
+        };
       } catch (err) {
         if (err.response?.status === 403) {
           return { ok: false, reason: 'lozon_not_found_in_ozon', lozon: raw };
@@ -152,7 +166,7 @@ class StoredReturnsService {
       }
     }
 
-    // 4. Не распознано как barcode/lozon/offer_id
+    // 4. Не распознано
     return { ok: false, reason: 'not_found' };
   }
 
@@ -211,6 +225,12 @@ class StoredReturnsService {
         lozon_not_found_in_ozon: `Ozon не знает lozon_id «${genericInput}». Возможно, значение искажено Excel (например, 2,58E+13 → 25820800000000) или возврат ещё не создан в Ozon.`,
       }[resolved.reason] || `Не удалось опознать «${genericInput}».`;
       throw new Error(msg);
+    }
+
+    if (!resolved.offer_id) {
+      throw new Error(
+        `Не удалось определить артикул. Используйте offer_id напрямую или загрузите PDF-акт.`
+      );
     }
 
     const db = getUsersDB();

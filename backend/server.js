@@ -163,6 +163,16 @@ app.use((err, req, res, _next) => {
   if (err.code === 'LIMIT_FILE_SIZE') {
     return res.status(413).json({ error: 'Файл слишком большой' });
   }
+
+  // multer "Request aborted" — клиент отменил upload. Не ошибка сервера.
+  if (err.message === 'Request aborted' || err.code === 'ECONNABORTED') {
+    console.warn(`[Express] Client aborted request: ${req.method} ${req.path}`);
+    if (!res.headersSent) {
+      res.status(499).json({ error: 'Request aborted' });
+    }
+    return;
+  }
+
   console.error(err.stack);
   NotificationService.logServerError(
     'express',
@@ -199,6 +209,7 @@ initSocket(server);
     scheduler.startGuestCleanupChecker();
     scheduler.startChatOrphanCleanup();
     scheduler.startChatAutoClose();
+    scheduler.stopUploadsCleanup();
 
     // PER-STORE заполнение БД возвратов
     scheduler.startReturnsReportSyncChecker();

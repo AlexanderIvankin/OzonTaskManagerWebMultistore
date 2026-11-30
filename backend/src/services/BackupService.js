@@ -163,29 +163,61 @@ function quickCheck(filePath) {
 }
 
 /**
- * Делает консистентный снимок ОДНОЙ БД через VACUUM INTO и проверяет
- * целостность. Использует УЖЕ ОТКРЫТОЕ соединение приложения (не создаёт
- * своё): второй connection к тому же файлу конкурировал бы за блокировки
- * с обычными запросами API.
+ * Делает консистентный снимок ОДНОЙ БД через VACUUM INTO с retry на
+ * транзиентные блокировки (SQLITE_LOCKED / SQLITE_BUSY).
  *
- * PRAGMA wal_checkpoint(PASSIVE) перед VACUUM INTO — уменьшает объём WAL,
- * не блокирует писателей (TRUNCATE здесь нельзя: он ждёт всех читателей).
- *
- * @param {object} db - открытое соединение (sqlite)
- * @param {string} backupPath - путь к создаваемому бэкапу
+ * SQLITE_LOCKED — блокировка на уровне таблицы в том же соединении (типично
+ * при параллельном VACUUM INTO + активном read/write на notifications.db).
+ * SQLITE_BUSY — блокировка файла другим writer'ом. Ни та, ни другая не
+ * обрабатываются busy_timeout, поэтому делаем явный retry с backoff.
  */
 async function createSnapshot(db, backupPath) {
   if (!db) throw new Error('База данных не инициализирована');
+
   try {
     await db.run('PRAGMA wal_checkpoint(PASSIVE);');
   } catch (err) {
-    // Отсутствие WAL — не ошибка; VACUUM INTO сам увидит консистентный снимок
     if (!/wal|no such|not in wal mode/i.test(err.message)) throw err;
   }
-  await db.exec(`VACUUM INTO ${toSqliteLiteral(backupPath)}`);
+
+  const MAX_ATTEMPTS = 3;
+  const BASE_DELAY_MS = 1000;
+  let lastErr = null;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      // Каждый retry — чистый путь: если предыдущая попытка записала
+      // частичный файл, VACUUM INTO упадёт на «file already exists»
+      if (attempt > 1 && fs.existsSync(backupPath)) {
+        try { fs.unlinkSync(backupPath); } catch { /* ignore */ }
+      }
+      await db.exec(`VACUUM INTO ${toSqliteLiteral(backupPath)}`);
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      const transient = /SQLITE_LOCKED|SQLITE_BUSY|database is locked|table is locked/i
+        .test(err.message || '');
+      if (!transient || attempt === MAX_ATTEMPTS) break;
+      const delay = BASE_DELAY_MS * attempt;
+      console.warn(
+        `[Backup] VACUUM INTO ${path.basename(backupPath)}: ${err.message} — ` +
+        `retry ${attempt}/${MAX_ATTEMPTS} через ${delay}мс`
+      );
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+
+  if (lastErr) {
+    // Чистим возможный частичный файл
+    try { fs.unlinkSync(backupPath); } catch { /* ignore */ }
+    throw lastErr;
+  }
+
+  // Проверка целостности — как раньше
   const check = await quickCheck(backupPath);
   if (check !== 'ok') {
-    try { fs.unlinkSync(backupPath); } catch { /* файла может не быть */ }
+    try { fs.unlinkSync(backupPath); } catch { /* ignore */ }
     throw new Error(`Бэкап не прошёл проверку целостности (quick_check: ${check})`);
   }
 }
@@ -200,7 +232,6 @@ async function createSnapshot(db, backupPath) {
  * @property {string} livePath   - абсолютный путь к живой БД
  * @property {object} db         - открытое соединение
  */
-
 class BackupService {
   /**
    * Собирает список задач бэкапа: users.db, models.db, notifications.db и все
