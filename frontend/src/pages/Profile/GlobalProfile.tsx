@@ -18,6 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import { RoleBadge } from "@/components/RoleBadge";
+import { ToastPositionPicker } from "../../components/ToastPositionPicker";
 import { toast } from "sonner";
 
 /**
@@ -495,6 +496,21 @@ export const GlobalProfile = () => {
           </CardContent>
         </Card>
       )}
+
+      {/* === Настройки toast — per-device === */}
+      <Card>
+        <CardHeader className="flex flex-col items-center justify-center text-center">
+          <CardTitle className="text-lg">🔔 Всплывающие оповещения</CardTitle>
+          <CardDescription>
+            Позиция toast-уведомлений. Настройка хранится{" "}
+            <b>только на этом устройстве</b> — на другом браузере или телефоне
+            можно выбрать другую.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ToastPositionPicker />
+        </CardContent>
+      </Card>
 
       {/* === Глобальный заработок по всем магазинам === */}
       {!isGuest && (

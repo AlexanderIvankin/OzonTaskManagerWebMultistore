@@ -42,6 +42,9 @@ import { ChatWidget } from "../Chat/ChatWidget";
 
 export const Layout = () => {
   const user = useSelector((state: RootState) => state.auth.user);
+  const toastPosition = useSelector(
+    (s: RootState) => s.preferences.toastPosition,
+  );
   const dispatch = useDispatch<AppDispatch>();
 
   // Глобальный контекст — корневой домен без магазина (store_id null или
@@ -547,7 +550,12 @@ export const Layout = () => {
       <ChatWidget />
 
       {/* Toaster для уведомлений (стиль подстраивается под тему) */}
-      <Toaster position="top-right" theme={theme} />
+      <Toaster
+        position={toastPosition}
+        theme={theme}
+        closeButton // ручной крестик — на случай, если toast перекрывает кнопку
+        richColors // чуть более контрастные цвета success/error (опционально)
+      />
     </div>
   );
 };
