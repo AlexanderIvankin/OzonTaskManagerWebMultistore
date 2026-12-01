@@ -161,6 +161,7 @@
 [data-sonner-toast][data-styled="true"] [data-close-button] {
   left: auto !important;
   right: 0 !important;
+  transform: translate(35%, -35%) !important;
 }
 
 /* 3. На всякий случай — для не-styled / кастомных вариантов */
