@@ -686,9 +686,9 @@ export const Users = () => {
                             📷
                           </span>
                           {user.require_order_photo &&
-                            user.require_order_photo_staff_approval && (
-                              <span className="ml-0.5">✔</span>
-                            )}
+                          user.require_order_photo_staff_approval ? (
+                            <span className="ml-0.5">✔</span>
+                          ) : null}
                         </Button>
                       </TableCell>
                       <TableCell className="text-center space-x-1">
