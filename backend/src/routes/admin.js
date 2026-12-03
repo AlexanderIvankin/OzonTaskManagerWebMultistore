@@ -117,6 +117,8 @@ router.get('/users/:id/orders', adminController.getUserOrders);
 // limit (размер страницы или 'all' — полная выгрузка), offset (пагинация),
 // orderId (подстрока номера заказа), offerId (подстрока артикула)
 router.get('/orders/completed', adminController.getCompletedOrders);
+// Фото-подтверждение сборки заказа (просмотр в «Завершённых заказах»)
+router.get('/orders/:orderId/photos', adminController.getOrderPhotosForAdmin);
 router.get('/users/:id/stats', adminController.getUserStats);
 
 // --- Заработок ---

@@ -4,6 +4,7 @@ const { getLocalTime, getLocalDate, getLocalTimestamp } = require('./utils');
 const { getStoreDB } = require('./config/database');
 const stores = require('./config/stores');
 const OrderService = require('./services/OrderService');
+const OrderPhotoService = require('./services/OrderPhotoService');
 const OzonService = require('./services/OzonService');
 const EarningsService = require('./services/EarningsService');
 const BackupService = require('./services/BackupService');
@@ -1112,6 +1113,35 @@ function stopOrderStatusSyncChecker() {
 }
 
 // ============================================================================
+//  9.5. ОЧИСТКА ФОТО-ПОДТВЕРЖДЕНИЙ ЗАКАЗОВ (per-store, ежедневно)
+// ============================================================================
+// Удаляет из S3 и БД фото старше ORDER_PHOTOS_TTL_DAYS (365 по умолчанию).
+// Per-store — через существующий createPerStoreDailyRunner.
+const orderPhotosCleanupRunner = createPerStoreDailyRunner({
+  name: 'orderPhotosCleanup',
+  targetHour: envInt('ORDER_PHOTOS_CLEANUP_HOUR', 4, 0, 23),
+  targetMinute: envInt('ORDER_PHOTOS_CLEANUP_MINUTE', 30, 0, 59),
+  maxAttempts: envInt('ORDER_PHOTOS_CLEANUP_MAX_ATTEMPTS', 3, 1, 60),
+  run: async (storeId) => {
+    const days = config.orderPhotos?.ttlDays || 365;
+    const result = await OrderPhotoService.cleanupOlderThan(storeId, days);
+    if (result.deleted || result.errors) {
+      console.log(
+        `[SCHEDULER][store ${storeId}] OrderPhotos cleanup: ` +
+        `удалено ${result.deleted}, ошибок ${result.errors} (TTL ${days} дн.)`
+      );
+    }
+  },
+});
+
+function startOrderPhotosCleanupChecker() {
+  orderPhotosCleanupRunner.start();
+}
+function stopOrderPhotosCleanupChecker() {
+  orderPhotosCleanupRunner.stop();
+}
+
+// ============================================================================
 //  10. ОБСЛУЖИВАНИЕ 3D-МОДЕЛЕЙ (глобально, ежечасно)
 // ============================================================================
 let modelsMaintenanceInterval = null;
@@ -1385,6 +1415,7 @@ function stopAll() {
   try { stopAwaitingDeliverReminderChecker(); } catch { /* ignore */ }
   try { stopCancelledOrdersChecker(); } catch { /* ignore */ }
   try { stopOrderStatusSyncChecker(); } catch { /* ignore */ }
+  try { stopOrderPhotosCleanupChecker(); } catch { /* ignore */ }
   try { stopModelsMaintenanceChecker(); } catch { /* ignore */ }
   try { stopGuestCleanupChecker(); } catch { /* ignore */ }
   try { stopChatOrphanCleanup(); } catch { /* ignore */ }
@@ -1433,6 +1464,9 @@ module.exports = {
 
   startOrderStatusSyncChecker,
   stopOrderStatusSyncChecker,
+
+  startOrderPhotosCleanupChecker,
+  stopOrderPhotosCleanupChecker,
 
   startModelsMaintenanceChecker,
   stopModelsMaintenanceChecker,

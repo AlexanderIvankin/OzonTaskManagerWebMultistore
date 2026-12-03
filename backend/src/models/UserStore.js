@@ -35,7 +35,10 @@ class UserStore {
     const now = Date.now();
 
     if (existing) {
-      const allowed = ['role', 'is_fired', 'earnings_factor', 'was_employee'];
+      const allowed = [
+        'role', 'is_fired', 'earnings_factor', 'was_employee',
+        'require_order_photo', 'require_order_photo_staff_approval',
+      ];
       const setClauses = [];
       const values = [];
       for (const [k, v] of Object.entries(fields)) {
@@ -55,13 +58,16 @@ class UserStore {
       await db.run(
         `INSERT INTO user_stores
            (user_id, store_id, role, is_fired, earnings_factor, was_employee,
+            require_order_photo, require_order_photo_staff_approval,
             created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         userId, sid,
         fields.role || 'employee',
         fields.is_fired || 0,
         fields.earnings_factor ?? 1.0,
         fields.was_employee ?? 1,
+        fields.require_order_photo ? 1 : 0,
+        fields.require_order_photo_staff_approval ? 1 : 0,
         now, now
       );
     }

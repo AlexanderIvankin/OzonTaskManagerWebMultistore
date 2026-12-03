@@ -1,4 +1,5 @@
 import api from ".";
+import type { OrderPhoto, OrderPhotoState } from "./admin";
 
 // Ошибка при responseType: "blob" тело ошибки приходит Blob-ом, а не JSON-ом —
 // достаём из него { error, cooldown } (см. Orders.tsx для исторического контекста).
@@ -79,6 +80,8 @@ export interface Order {
   products: OrderProduct[];
   storedMatches?: StoredMatch[];
   labelDownloadedAt?: number | null;
+  /** Фото-подтверждение сборки (snapshot на момент назначения) */
+  photoState?: OrderPhotoState | null;
   // images убраны с верхнего уровня — фото теперь привязаны к каждому товару (products[].images)
 }
 
@@ -94,6 +97,7 @@ export interface CompletedOrder {
   consumedStoredReturns?: ConsumedStoredReturn[];
   /** ms-таймстемп первого скачивания этикетки этим сотрудником, либо null. */
   labelDownloadedAt?: number | null;
+  photoState?: OrderPhotoState | null;
 }
 
 /** Ответ POST /user/orders/refresh: оба списка после синхронизации с Ozon */
@@ -138,6 +142,22 @@ export interface FinishOrderResponse {
   label: "available" | "not available";
 }
 
+export interface OrderPhotosListResponse {
+  orderId: string;
+  photos: OrderPhoto[];
+  limits: {
+    maxFiles: number;
+    maxSizeMb: number;
+    allowedMimes: string[];
+  };
+}
+
+export interface UploadOrderPhotosResponse {
+  message: string;
+  uploaded: OrderPhoto[];
+  errors?: Array<{ fileName: string; error: string }>;
+}
+
 export const ordersApi = {
   // Получить активные заказы текущего пользователя
   getActiveOrders: () =>
@@ -180,5 +200,36 @@ export const ordersApi = {
       .get(`/user/labels/${encodeURIComponent(orderId)}/sent`, {
         responseType: "blob",
       })
+      .then((res) => res.data),
+
+  // === Фото-подтверждение сборки заказа (S3) ===
+  // Загрузка 1–3 фото перед завершением. Разрешено только для assigned.
+  uploadOrderPhotos: (orderId: string, files: File[]) => {
+    const formData = new FormData();
+    for (const f of files) formData.append("photos", f);
+    return api
+      .post<UploadOrderPhotosResponse>(
+        `/user/orders/${encodeURIComponent(orderId)}/photos`,
+        formData,
+        {
+          headers: { "Content-Type": "multipart/form-data" },
+          timeout: 60000, // 3 файла × 10 МБ на медленном канале
+        },
+      )
+      .then((res) => res.data);
+  },
+
+  listMyOrderPhotos: (orderId: string) =>
+    api
+      .get<OrderPhotosListResponse>(
+        `/user/orders/${encodeURIComponent(orderId)}/photos`,
+      )
+      .then((res) => res.data),
+
+  deleteMyOrderPhoto: (orderId: string, photoId: number) =>
+    api
+      .delete<{
+        ok: true;
+      }>(`/user/orders/${encodeURIComponent(orderId)}/photos/${photoId}`)
       .then((res) => res.data),
 };

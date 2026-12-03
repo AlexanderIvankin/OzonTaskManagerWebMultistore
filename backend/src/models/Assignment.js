@@ -10,17 +10,27 @@ class Assignment {
   /**
    * Назначить заказ сотруднику.
    * UPSERT сохраняет earnings_revoked_at — защита от двойного списания.
+   *
+   * @param {object} [opts]
+   *   photoRequired             — snapshot user_stores.require_order_photo
+   *   photoStaffApprovalRequired — snapshot user_stores.require_order_photo_staff_approval
    */
-  static async assign(storeId, orderId, userId) {
+  static async assign(storeId, orderId, userId, opts = {}) {
     const db = getStoreDB(storeId);
+    const photoRequired = opts.photoRequired ? 1 : 0;
+    const photoStaffApprovalRequired = opts.photoStaffApprovalRequired ? 1 : 0;
     await db.run(
-      `INSERT INTO assignments (order_id, user_id, assigned_at, status)
-       VALUES (?, ?, ?, 'assigned')
+      `INSERT INTO assignments
+         (order_id, user_id, assigned_at, status,
+          photo_required, photo_staff_approval_required)
+       VALUES (?, ?, ?, 'assigned', ?, ?)
        ON CONFLICT(order_id) DO UPDATE SET
          user_id = excluded.user_id,
          assigned_at = excluded.assigned_at,
-         status = excluded.status`,
-      orderId, userId, Date.now()
+         status = excluded.status,
+         photo_required = excluded.photo_required,
+         photo_staff_approval_required = excluded.photo_staff_approval_required`,
+      orderId, userId, Date.now(), photoRequired, photoStaffApprovalRequired
     );
   }
 
@@ -161,6 +171,72 @@ class Assignment {
   }
 
   /**
+ * Snapshot фото-флагов заказа + актуальное количество фото.
+ * Используется в OrderService.finishOrder (gate) и в UI админки.
+ */
+  static async getPhotoState(storeId, orderId, userId = null) {
+    const db = getStoreDB(storeId);
+    const params = [orderId];
+    let sql = `SELECT photo_required, photo_staff_approval_required,
+                      photo_approved_at, photo_approved_by, user_id
+               FROM assignments WHERE order_id = ?`;
+    if (userId) {
+      sql += ' AND user_id = ?';
+      params.push(userId);
+    }
+    const a = await db.get(sql, ...params);
+    if (!a) return null;
+
+    const photoRow = await db.get(
+      'SELECT COUNT(*) AS cnt FROM order_photos WHERE order_id = ?',
+      orderId
+    );
+    return {
+      required: !!a.photo_required,
+      staffApprovalRequired: !!a.photo_staff_approval_required,
+      approvedAt: a.photo_approved_at || null,
+      approvedBy: a.photo_approved_by || null,
+      photoCount: photoRow ? photoRow.cnt : 0,
+      userId: a.user_id,
+    };
+  }
+
+  /**
+ * Batch-версия getPhotoState: для массива orderId одним заходом.
+ * Используется в buildActiveOrders / buildCompletedOrdersAwaitingDeliver,
+ * чтобы не делать N+1 запросов.
+ * @returns {Map<string, { required, staffApprovalRequired, approvedAt, photoCount }>}
+ */
+  static async getPhotoStatesBatch(storeId, orderIds) {
+    const result = new Map();
+    if (!Array.isArray(orderIds) || !orderIds.length) return result;
+    const db = getStoreDB(storeId);
+    const placeholders = orderIds.map(() => '?').join(',');
+
+    const assigns = await db.all(
+      `SELECT order_id, photo_required, photo_staff_approval_required, photo_approved_at
+       FROM assignments WHERE order_id IN (${placeholders})`,
+      ...orderIds
+    );
+    const photos = await db.all(
+      `SELECT order_id, COUNT(*) AS cnt FROM order_photos
+       WHERE order_id IN (${placeholders}) GROUP BY order_id`,
+      ...orderIds
+    );
+    const countMap = new Map(photos.map((p) => [p.order_id, Number(p.cnt) || 0]));
+
+    for (const a of assigns) {
+      result.set(a.order_id, {
+        required: !!a.photo_required,
+        staffApprovalRequired: !!a.photo_staff_approval_required,
+        approvedAt: a.photo_approved_at || null,
+        photoCount: countMap.get(a.order_id) || 0,
+      });
+    }
+    return result;
+  }
+
+  /**
    * Завершённые заказы с фильтрами и пагинацией.
    * JOIN с usersdb.users для user_name.
    */
@@ -203,7 +279,10 @@ class Assignment {
              a.order_amount, a.offer_ids, a.products_json,
         (SELECT COALESCE(SUM(amount), 0)
            FROM earnings_history eh
-          WHERE eh.order_id = a.order_id AND eh.user_id = a.user_id) AS amount
+          WHERE eh.order_id = a.order_id AND eh.user_id = a.user_id) AS amount,
+        (SELECT COUNT(*)
+           FROM order_photos op
+          WHERE op.order_id = a.order_id) AS photo_count
       FROM assignments a
       LEFT JOIN usersdb.users u ON u.id = a.user_id
       WHERE ${whereSql}
@@ -232,6 +311,7 @@ class Assignment {
         amount: Number(row.amount) || 0,
         offer_ids: row.offer_ids || null,
         products,
+        photo_count: Number(row.photo_count) || 0,
       };
     });
 

@@ -205,6 +205,7 @@ initSocket(server);
     scheduler.startCooldownCleaner();
     scheduler.startDailyBackupChecker();
     scheduler.startNotificationsCleanup();
+    scheduler.startOrderPhotosCleanupChecker();
     scheduler.startModelsMaintenanceChecker();
     scheduler.startGuestCleanupChecker();
     scheduler.startChatOrphanCleanup();

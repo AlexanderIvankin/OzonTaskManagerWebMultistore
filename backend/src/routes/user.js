@@ -6,6 +6,7 @@ const userController = require('../controllers/userController');
 
 const multer = require('multer');
 const storedReturnsController = require('../controllers/storedReturnsController');
+const config = require('../config');
 
 // Импорт Excel: временное хранилище, лимит 5 МБ, только .xlsx/.xls
 const storedReturnsUpload = multer({
@@ -14,6 +15,26 @@ const storedReturnsUpload = multer({
   fileFilter: (_req, file, cb) => {
     const ok = /\.(xlsx|xls)$/i.test(file.originalname || '');
     if (!ok) return cb(new Error('Ожидается Excel-файл (.xlsx / .xls)'));
+    cb(null, true);
+  },
+});
+
+// Фото-подтверждение заказов: до 3 файлов, до 10 МБ каждый, JPEG/PNG/WebP.
+// memoryStorage — 30 МБ на заказ, прямая заливка в S3 без записи на диск.
+const orderPhotosUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: config.orderPhotos.maxSizeMb * 1024 * 1024,
+    files: config.orderPhotos.maxFiles,
+  },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowed.includes(file.mimetype)) {
+      return cb(new Error(
+        `Недопустимый тип файла: ${file.mimetype}. ` +
+        `Разрешены JPEG, PNG, WebP.`
+      ));
+    }
     cb(null, true);
   },
 });
@@ -148,6 +169,17 @@ router.get(
 
 // Скачать этикетку, отправленную администратором (label_sent)
 router.get('/labels/:orderId/sent', userController.getSentLabel);
+
+// === Фото-подтверждение сборки заказа (S3) ===
+// Требование задаётся per-store (user_stores.require_order_photo).
+// Разрешено только для заказов в статусе 'assigned' (до завершения).
+router.post(
+  '/orders/:orderId/photos',
+  orderPhotosUpload.array('photos', config.orderPhotos.maxFiles),
+  userController.uploadOrderPhotos,
+);
+router.get('/orders/:orderId/photos', userController.listMyOrderPhotos);
+router.delete('/orders/:orderId/photos/:photoId', userController.deleteMyOrderPhoto);
 
 // Заработок за месяц
 router.get('/earnings/monthly', userController.getMonthlyEarnings);

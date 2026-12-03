@@ -1,9 +1,8 @@
 const { S3Client } = require('@aws-sdk/client-s3');
+const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
 /**
  * Основной S3-клиент — модели (и любой общий трафик).
- * Все подписки создаются с одним applicationServerKey... (не относится,
- * это отдельная тема — тут про S3).
  */
 const s3 = new S3Client({
   endpoint: process.env.MODELS_S3_ENDPOINT,
@@ -73,6 +72,73 @@ if (hasSeparateBackupCreds) {
   );
 }
 
+/**
+ * ─── Фото-подтверждение заказов ────────────────────────────────────────────
+ *
+ * Приоритет:
+ *   1. ORDER_PHOTOS_S3_BUCKET задан → используем его.
+ *      Если также заданы ORDER_PHOTOS_S3_* creds — отдельный клиент.
+ *      Иначе — основной клиент, но с бакетом фото.
+ *   2. ORDER_PHOTOS_S3_BUCKET пуст → fallback на основной бакет моделей
+ *      с префиксом 'order-photos/' (MVP, не рекомендуется для прод).
+ *   3. Ни моделей, ни фото bucket не заданы → s3OrderPhotos = null,
+ *      фича отключена (OrderPhotoService кидает 503).
+ */
+const ORDER_PHOTOS_BUCKET = process.env.ORDER_PHOTOS_S3_BUCKET || '';
+const ORDER_PHOTOS_PREFIX = 'order-photos/';
+
+let s3OrderPhotos = null;
+let orderPhotosBucketResolved = null;
+let orderPhotosPrefixResolved = '';
+
+const hasSeparateOrderPhotoCreds =
+  Boolean(process.env.ORDER_PHOTOS_S3_ENDPOINT) ||
+  Boolean(process.env.ORDER_PHOTOS_S3_ACCESS_KEY) ||
+  Boolean(process.env.ORDER_PHOTOS_S3_SECRET_KEY);
+
+if (ORDER_PHOTOS_BUCKET) {
+  orderPhotosBucketResolved = ORDER_PHOTOS_BUCKET;
+  orderPhotosPrefixResolved = ''; // свой bucket — без префикса (или задать вручную)
+
+  if (hasSeparateOrderPhotoCreds) {
+    const endpoint = process.env.ORDER_PHOTOS_S3_ENDPOINT || process.env.MODELS_S3_ENDPOINT;
+    const region = process.env.ORDER_PHOTOS_S3_REGION || process.env.MODELS_S3_REGION || 'ru-1';
+    const key = process.env.ORDER_PHOTOS_S3_ACCESS_KEY || process.env.MODELS_S3_ACCESS_KEY;
+    const secret = process.env.ORDER_PHOTOS_S3_SECRET_KEY || process.env.MODELS_S3_SECRET_KEY;
+
+    s3OrderPhotos = new S3Client({
+      endpoint,
+      region,
+      credentials: { accessKeyId: key, secretAccessKey: secret },
+      forcePathStyle: true,
+    });
+    console.log(
+      `[S3] Фото: отдельный клиент — endpoint=${endpoint}, bucket=${ORDER_PHOTOS_BUCKET}, ` +
+      `credentials=${key ? 'set' : 'NOT SET'}`
+    );
+  } else {
+    s3OrderPhotos = s3; // основной клиент, но бакет фото
+    console.log(
+      `[S3] Фото: основной клиент + bucket=${ORDER_PHOTOS_BUCKET}`
+    );
+  }
+} else if (process.env.MODELS_S3_BUCKET) {
+  // Fallback: пишем в бакет моделей, но с префиксом 'order-photos/'
+  s3OrderPhotos = s3;
+  orderPhotosBucketResolved = process.env.MODELS_S3_BUCKET;
+  orderPhotosPrefixResolved = `${MODELS_PREFIX}${ORDER_PHOTOS_PREFIX}`;
+  console.warn(
+    `[S3] Фото: ORDER_PHOTOS_S3_BUCKET не задан — fallback на бакет моделей ` +
+    `(${orderPhotosBucketResolved}) с префиксом "${orderPhotosPrefixResolved}". ` +
+    `Для прода рекомендуется отдельный bucket.`
+  );
+} else {
+  console.warn(
+    '[S3] Фото: не задан ни ORDER_PHOTOS_S3_BUCKET, ни MODELS_S3_BUCKET — ' +
+    'функция фото-подтверждения заказов отключена (upload → 503).'
+  );
+}
+
 module.exports = {
   s3,
   BUCKET: process.env.MODELS_S3_BUCKET,
@@ -82,4 +148,11 @@ module.exports = {
   s3Backup,
   BACKUP_BUCKET,
   BACKUP_PREFIX,
+
+  // Фото-подтверждение заказов
+  s3OrderPhotos,
+  ORDER_PHOTOS_BUCKET: orderPhotosBucketResolved,
+  ORDER_PHOTOS_PREFIX: orderPhotosPrefixResolved,
+  // Хелпер: presigned URL для просмотра фото
+  getSignedUrl,
 };

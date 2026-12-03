@@ -50,6 +50,41 @@ export interface User {
   active_count?: number;
   // Выданные 3D-модели (offer_id из issued_models) — при withWarehouses=true
   issued_offer_ids?: string[];
+  /** Per-store: требовать 1–3 фото сборки перед завершением заказа */
+  require_order_photo?: number; // 0 | 1
+  /** Per-store: требовать подтверждения фото персоналом (UI пока нет) */
+  require_order_photo_staff_approval?: number; // 0 | 1
+}
+
+/** Фото сборки заказа (S3, presigned URL). */
+export interface OrderPhoto {
+  id: number;
+  order_id: string;
+  user_id: number;
+  s3_key: string;
+  file_name: string | null;
+  mime: string | null;
+  size: number | null;
+  uploaded_at: number;
+  /** Presigned URL для <img src>. Живёт urlExpiresInSec секунд. */
+  url: string | null;
+  urlExpiresInSec?: number;
+}
+
+/** Состояние фото-подтверждения заказа (snapshot из assignments). */
+export interface OrderPhotoState {
+  required: boolean;
+  staffApprovalRequired: boolean;
+  approvedAt: number | null;
+  approvedBy: number | null;
+  photoCount: number;
+  userId: number;
+}
+
+export interface OrderPhotosResponse {
+  orderId: string;
+  photos: OrderPhoto[];
+  state: OrderPhotoState | null;
 }
 
 export interface OfferModelRow {
@@ -189,6 +224,8 @@ export interface CompletedOrderRow {
   offer_ids: string | null;
   /** Состав заказа; null — заказ завершён до сохранения слепка */
   products: CompletedOrderProduct[] | null;
+  /** Количество фото сборки (для кнопки «📷 Фото» в таблице) */
+  photo_count?: number;
 }
 
 /** Страница завершённых заказов (серверная пагинация) */
@@ -370,6 +407,15 @@ export const adminApi = {
   clearAssignments: () =>
     api
       .post<{ message: string }>("/admin/assignments/clear")
+      .then((res) => res.data),
+
+  // === Фото-подтверждение сборки заказа (S3) ===
+  // Просмотр в «Завершённых заказах»: gallery + state (required/approved).
+  getOrderPhotos: (orderId: string) =>
+    api
+      .get<OrderPhotosResponse>(
+        `/admin/orders/${encodeURIComponent(orderId)}/photos`,
+      )
       .then((res) => res.data),
 
   // === Заработок ===

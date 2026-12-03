@@ -10,17 +10,11 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
-import {
-  ordersApi,
-  Order,
-  OrderProduct,
-  readApiErrorPayload,
-} from "../api/orders";
+import { ordersApi, Order, OrderProduct } from "../api/orders";
 import { toast } from "sonner";
-import { isSocketConnected } from "../lib/socket";
 import { FillStatsDialog } from "./FillStatsDialog";
 import { OrderProductsList } from "./OrderProductsList";
+import { OrderPhotosUpload } from "./OrderPhotosUpload";
 import { useModelDownload } from "../hooks/useModelDownload";
 
 // Размер файла в человекочитаемом виде (МБ)
@@ -44,15 +38,23 @@ export const OrderCard = ({ order, onOrderUpdated }: OrderCardProps) => {
     isBusy: isModelBusy,
   } = useModelDownload();
 
-  // оптимистичный флаг «уже скачали в этой сессии»
-  const [justDownloaded, setJustDownloaded] = useState(false);
-
-  const isLabelDownloaded = justDownloaded || !!order.labelDownloadedAt;
-
   // DISABLE_MODELS=true в текущем магазине — скрываем блок моделей целиком.
   // Скачивание моделей доступно только там, где работа с моделями включена.
   const user = useSelector((s: RootState) => s.auth.user);
   const disableModels = !!user?.store?.features?.disableModels;
+
+  // Фото-подтверждение: gate для кнопки «Завершить»
+  const photoGate = (() => {
+    const ps = order.photoState;
+    if (!ps?.required) return { ok: true as const };
+    if (ps.photoCount < 1) {
+      return { ok: false as const, reason: "Загрузите 1–3 фото сборки" };
+    }
+    if (ps.staffApprovalRequired && !ps.approvedAt) {
+      return { ok: false as const, reason: "Ожидает подтверждения персоналом" };
+    }
+    return { ok: true as const };
+  })();
 
   const handleFinish = async () => {
     if (!confirm(`Завершить заказ ${order.orderId}?`)) return;
@@ -83,30 +85,6 @@ export const OrderCard = ({ order, onOrderUpdated }: OrderCardProps) => {
       onOrderUpdated();
     } catch (err: any) {
       toast.error(err.message || "Ошибка отмены заказа");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDownloadLabel = async () => {
-    if (loading) return;
-    setLoading(true);
-    try {
-      const blob = await ordersApi.getLabel(order.orderId);
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `label_${order.orderId}.pdf`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-      setJustDownloaded(true);
-      toast.success(`Этикетка заказа ${order.orderId} скачана`);
-    } catch (err: any) {
-      const payload = await readApiErrorPayload(err);
-      if (payload?.cooldown && isSocketConnected()) return;
-      toast.error(
-        payload?.error || err.message || "Не удалось скачать этикетку",
-      );
     } finally {
       setLoading(false);
     }
@@ -274,14 +252,22 @@ export const OrderCard = ({ order, onOrderUpdated }: OrderCardProps) => {
           renderProductExtra={renderProductExtra}
           alignClassName="text-center sm:text-start md:text-center xl:text-start justify-center sm:justify-start md:justify-center xl:justify-start"
         />
+        {order.photoState?.required && (
+          <OrderPhotosUpload
+            orderId={order.orderId}
+            photoState={order.photoState}
+            onChanged={onOrderUpdated}
+          />
+        )}
       </CardContent>
       {/* mt-auto прижимает футер к низу карточки: в грид-раскладке
           (md:grid-cols-2) карточки растягиваются до высоты самой высокой в
           ряду, и без авто-отступа кнопки «повисают» посреди карточки. */}
-      <CardFooter className="mt-auto flex flex-col gap-2 items-stretch sm:flex-row md:flex-col xl:flex-row xl:items-center">
+      <CardFooter className="mt-auto flex flex-col gap-2 items-stretch sm:flex-row sm:items-center md:flex-col md:items-stretch xl:flex-row xl:items-center">
         <Button
           onClick={handleFinish}
-          disabled={loading || order.statsStatus === "missing"}
+          disabled={loading || order.statsStatus === "missing" || !photoGate.ok}
+          title={!photoGate.ok ? photoGate.reason : undefined}
         >
           ✅ Завершить
         </Button>
@@ -290,42 +276,34 @@ export const OrderCard = ({ order, onOrderUpdated }: OrderCardProps) => {
           ❌ Отменить
         </Button>
 
-        <Button
-          variant={isLabelDownloaded ? "default" : "secondary"}
-          className={cn(
-            "ml-0 sm:ml-auto md:ml-0 xl:ml-auto",
-            isLabelDownloaded && "bg-green-600 text-white hover:bg-green-700",
-          )}
-          onClick={handleDownloadLabel}
-          disabled={loading}
-        >
-          {isLabelDownloaded ? "✅ Этикетка скачана" : "📄 Скачать этикетку"}
-        </Button>
-      </CardFooter>
-      {missingOfferIds.length > 0 && (
-        <div
-          className={`flex px-6 pb-4 gap-2 ${
-            missingOfferIds.length === 1
-              ? "flex-col items-center justify-center text-center"
-              : "flex-col items-center justify-center text-center sm:flex-row sm:items-center sm:justify-between sm:text-start md:flex-col md:items-center md:justify-center md:text-center xl:flex-row xl:items-center xl:justify-between xl:text-start"
-          }`}
-        >
-          <FillStatsDialog
-            offerId={missingOfferIds[0]}
-            onSuccess={onOrderUpdated}
+        {missingOfferIds.length > 0 && (
+          <div
+            className={`flex gap-2 justify-center items-stretch sm:items-center md:items-stretch xl:items-center sm:ml-auto md:ml-0 xl:ml-auto ${
+              missingOfferIds.length === 1
+                ? "flex-col text-center"
+                : "flex-col text-center sm:flex-row sm:text-start md:flex-col md:text-center xl:flex-row xl:text-start"
+            }`}
           >
-            <Button variant="outline" size="sm">
-              📝 Заполнить статистику
-            </Button>
-          </FillStatsDialog>
+            <FillStatsDialog
+              offerId={missingOfferIds[0]}
+              onSuccess={onOrderUpdated}
+            >
+              <Button
+                variant="outline"
+                className="w-full sm:w-auto md:w-full xl:w-auto"
+              >
+                📝 Заполнить статистику
+              </Button>
+            </FillStatsDialog>
 
-          {missingOfferIds.length > 1 && (
-            <span className="text-xs text-muted-foreground">
-              + ещё {missingOfferIds.length - 1} товаров без статистики
-            </span>
-          )}
-        </div>
-      )}
+            {missingOfferIds.length > 1 && (
+              <span className="text-xs text-muted-foreground text-center sm:text-start md:text-center xl:text-start">
+                + ещё {missingOfferIds.length - 1} товаров без статистики
+              </span>
+            )}
+          </div>
+        )}
+      </CardFooter>
     </Card>
   );
 };

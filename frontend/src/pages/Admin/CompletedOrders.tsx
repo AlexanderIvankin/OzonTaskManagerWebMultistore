@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminApi, CompletedOrderRow, User } from "../../api/admin";
+import { OrderPhotosModal } from "../../components/OrderPhotosModal";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Table,
@@ -13,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import {
   Select,
   SelectContent,
@@ -65,6 +67,9 @@ export const CompletedOrders = () => {
   const [offerInput, setOfferInput] = useState("");
   const [appliedOrderQuery, setAppliedOrderQuery] = useState("");
   const [appliedOfferQuery, setAppliedOfferQuery] = useState("");
+
+  // Модалка с фото (null — закрыта)
+  const [photosOrderId, setPhotosOrderId] = useState<string | null>(null);
 
   // Сотрудники для фильтра
   useEffect(() => {
@@ -294,6 +299,7 @@ export const CompletedOrders = () => {
                   <TableHead className="text-center">Завершён</TableHead>
                   <TableHead className="text-center">Сумма заказа</TableHead>
                   <TableHead className="text-center">Заработок</TableHead>
+                  <TableHead className="text-center">Фото</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -365,6 +371,41 @@ export const CompletedOrders = () => {
                         </span>
                       )}
                     </TableCell>
+                    <TableCell className="text-sm text-center whitespace-nowrap">
+                      {/* 📷 Фото сборки.
+                          Зелёная (кликабельная) — открывает модалку.
+                          Обычная (некликабельная) — просто индикатор «фото нет». */}
+                      {(o.photo_count ?? 0) > 0 ? (
+                        <Button
+                          variant="default"
+                          size="sm"
+                          onClick={() => setPhotosOrderId(o.order_id)}
+                          className="bg-green-600 text-white hover:bg-green-700"
+                          title={`Показать фото (${o.photo_count})`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="inline-block align-middle -translate-y-[2px]"
+                          >
+                            📷
+                          </span>
+                          <span className="ml-1">{o.photo_count}</span>
+                        </Button>
+                      ) : (
+                        <Badge
+                          variant="outline"
+                          className="text-muted-foreground"
+                          title="К заказу не прикреплено фото"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="inline-block align-middle -translate-y-[2px]"
+                          >
+                            📷
+                          </span>
+                        </Badge>
+                      )}
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -382,6 +423,7 @@ export const CompletedOrders = () => {
                   <TableCell className="text-center whitespace-nowrap">
                     {money(loadedEarnings)}
                   </TableCell>
+                  <TableCell />
                 </TableRow>
               </TableFooter>
             </Table>
@@ -397,6 +439,13 @@ export const CompletedOrders = () => {
           </Button>
         </div>
       )}
+
+      {/* Модалка с фото (общая для admin и user) */}
+      <OrderPhotosModal
+        orderId={photosOrderId}
+        onClose={() => setPhotosOrderId(null)}
+        mode="admin"
+      />
 
       <p className="text-xs text-muted-foreground">
         Сумма и состав заказа сохраняются в момент завершения. Для заказов,

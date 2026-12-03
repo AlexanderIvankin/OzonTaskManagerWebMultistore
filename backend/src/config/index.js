@@ -78,6 +78,30 @@ module.exports = {
     taskMaxPerUser: int('MODELS_TASK_MAX_PER_USER', 3),
   },
 
+  // --- Фото-подтверждение заказов (S3) ---
+  // Требование к фото задаётся per-store (user_stores.require_order_photo),
+  // сам сервис общий.
+  orderPhotos: {
+    // Bucket для фото. Если не задан — fallback: основной бакет моделей
+    // с префиксом 'order-photos/' (см. config/s3.js).
+    bucket: str('ORDER_PHOTOS_S3_BUCKET', ''),
+
+    // Сколько дней хранить фото (cleanup раз в день из scheduler).
+    ttlDays: int('ORDER_PHOTOS_TTL_DAYS', 365),
+
+    // Сколько последних дней показывать в модалке «Фото» в CompletedOrders.
+    // Меньше ttlDays — если архив старых фото не нужен в админке.
+    viewDays: int('ORDER_PHOTOS_VIEW_DAYS', 365),
+
+    // Лимиты на один заказ
+    maxFiles: int('ORDER_PHOTOS_MAX_FILES', 3),
+    maxSizeMb: int('ORDER_PHOTOS_MAX_SIZE_MB', 10),
+
+    // TTL presigned URL при просмотре (сек). 5 мин — с запасом на медленный
+    // интернет. Если дольше — фронт запросит список заново.
+    presignTtlSec: int('ORDER_PHOTOS_PRESIGN_TTL_SEC', 300),
+  },
+
   // --- Бэкапы БД (локально + S3) ---
   backup: {
     // Включить выгрузку архива всех БД на S3 после ежедневного бэкапа

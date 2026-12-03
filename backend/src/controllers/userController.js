@@ -5,6 +5,7 @@ const UserMaterial = require('../models/UserMaterial');
 const MaterialsService = require('../services/MaterialsService');
 const Notification = require('../models/Notification');
 const OrderService = require('../services/OrderService');
+const OrderPhotoService = require('../services/OrderPhotoService');
 const OzonService = require('../services/OzonService');
 const NotificationService = require('../services/NotificationService');
 const CooldownService = require('../services/CooldownService');
@@ -244,7 +245,7 @@ exports.getLabel = async (req, res, next) => {
     if (!labelBuffer) {
       return res.status(404).json({ error: 'Label not available' });
     }
-    
+
     // Кулдаун ставится только после успешной выдачи
     // opts с orderId → кулдаун per-order 60 сек + global 15 сек
     CooldownService.touch('label', storeId, userId, { orderId });
@@ -328,6 +329,148 @@ exports.getSentLabel = async (req, res, next) => {
   } catch (err) {
     console.error(`[getSentLabel][store ${req.storeId}] Ошибка:`, err);
     res.status(500).json({ error: err.message });
+  }
+};
+
+// ============================================================================
+// ФОТО-ПОДТВЕРЖДЕНИЕ ЗАКАЗОВ (per-store флаг user_stores.require_order_photo)
+// ============================================================================
+
+/**
+ * POST /api/user/orders/:orderId/photos
+ * multipart/form-data, поле photos[] (1–3 файла).
+ * Загружает фото собранного заказа в S3. Разрешено только к заказу
+ * в статусе 'assigned' (до завершения). После завершения — нельзя.
+ */
+exports.uploadOrderPhotos = async (req, res, next) => {
+  try {
+    const storeId = req.storeId;
+    const userId = req.user.id;
+    const { orderId } = req.params;
+    const files = Array.isArray(req.files) ? req.files : [];
+
+    if (!files.length) {
+      return res.status(400).json({ error: 'Не передано ни одного файла (поле photos)' });
+    }
+
+    const db = getStoreDB(storeId);
+    const assignment = await db.get(
+      `SELECT status FROM assignments
+       WHERE order_id = ? AND user_id = ? AND status = 'assigned'`,
+      orderId, userId
+    );
+    if (!assignment) {
+      return res.status(404).json({
+        error: 'Заказ не назначен вам или уже завершён — фото не принимаются',
+      });
+    }
+
+    const uploaded = [];
+    const errors = [];
+    for (const f of files) {
+      try {
+        const photo = await OrderPhotoService.uploadPhoto(
+          storeId, orderId, userId,
+          { buffer: f.buffer, mime: f.mimetype, originalName: f.originalname }
+        );
+        uploaded.push(photo);
+      } catch (err) {
+        errors.push({ fileName: f.originalname, error: err.message });
+      }
+    }
+
+    if (!uploaded.length) {
+      return res.status(400).json({
+        error: errors.map((e) => `${e.fileName}: ${e.error}`).join('; '),
+        errors,
+      });
+    }
+
+    console.log(
+      `[USER][store ${storeId}] ${req.user?.name || userId} загрузил ` +
+      `${uploaded.length}/${files.length} фото для заказа ${orderId}`
+    );
+    res.json({
+      message:
+        `Загружено ${uploaded.length} фото` +
+        (errors.length ? ` (ошибок: ${errors.length})` : ''),
+      uploaded,
+      errors: errors.length ? errors : undefined,
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+};
+
+/**
+ * GET /api/user/orders/:orderId/photos
+ * Список СВОИХ фото по заказу + presigned URL для просмотра + лимиты.
+ * Доступно для assigned и completed (сотрудник может посмотреть,
+ * что он приложил к заказу).
+ */
+exports.listMyOrderPhotos = async (req, res, next) => {
+  try {
+    const storeId = req.storeId;
+    const userId = req.user.id;
+    const { orderId } = req.params;
+
+    const db = getStoreDB(storeId);
+    const assignment = await db.get(
+      `SELECT status FROM assignments WHERE order_id = ? AND user_id = ?`,
+      orderId, userId
+    );
+    if (!assignment) {
+      return res.status(404).json({ error: 'Заказ не найден у вас' });
+    }
+
+    const photos = await OrderPhotoService.listByOrder(storeId, orderId, {
+      ownOnly: true,
+      ownUserId: userId,
+    });
+    res.json({
+      orderId,
+      photos,
+      limits: {
+        maxFiles: OrderPhotoService.MAX_FILES,
+        maxSizeMb: OrderPhotoService.MAX_SIZE_MB,
+        allowedMimes: OrderPhotoService.ALLOWED_MIMES,
+      },
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+};
+
+/**
+ * DELETE /api/user/orders/:orderId/photos/:photoId
+ * Удалить СВОЁ фото. Разрешено только до завершения заказа.
+ * При удалении сбрасывается assignments.photo_approved_at (если был).
+ */
+exports.deleteMyOrderPhoto = async (req, res, next) => {
+  try {
+    const storeId = req.storeId;
+    const userId = req.user.id;
+    const { orderId, photoId } = req.params;
+
+    const db = getStoreDB(storeId);
+    const assignment = await db.get(
+      `SELECT status FROM assignments
+       WHERE order_id = ? AND user_id = ? AND status = 'assigned'`,
+      orderId, userId
+    );
+    if (!assignment) {
+      return res.status(400).json({
+        error: 'Нельзя удалять фото у завершённого заказа',
+      });
+    }
+
+    await OrderPhotoService.deletePhoto(storeId, orderId, parseInt(photoId, 10), { userId });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
   }
 };
 

@@ -69,6 +69,28 @@ async function createUsersSchema(db) {
   await db.exec('CREATE INDEX IF NOT EXISTS idx_user_stores_store ON user_stores(store_id)');
   await db.exec('CREATE INDEX IF NOT EXISTS idx_user_stores_user ON user_stores(user_id)');
 
+  // --- Мягкая миграция: фото-подтверждение заказов (per-store флаги) ---
+  // require_order_photo — сотрудник обязан загрузить 1–3 фото собранного
+  //   заказа ПЕРЕД завершением (snapshot в assignments.photo_required).
+  // require_order_photo_staff_approval — STAFF должен подтвердить фото
+  //   перед завершением (snapshot в assignments.photo_staff_approval_required).
+  // Оба флага per-store: сотрудник в двух магазинах может иметь разные
+  //   требования. Snapshot на момент назначения — чтобы не менять правила
+  //   «на ходу» для уже выданных заказов.
+  const usCols = await db.all('PRAGMA table_info(user_stores)');
+  if (!usCols.some((c) => c.name === 'require_order_photo')) {
+    await db.exec(
+      'ALTER TABLE user_stores ADD COLUMN require_order_photo INTEGER NOT NULL DEFAULT 0'
+    );
+    console.log('✅ user_stores: добавлена колонка require_order_photo');
+  }
+  if (!usCols.some((c) => c.name === 'require_order_photo_staff_approval')) {
+    await db.exec(
+      'ALTER TABLE user_stores ADD COLUMN require_order_photo_staff_approval INTEGER NOT NULL DEFAULT 0'
+    );
+    console.log('✅ user_stores: добавлена колонка require_order_photo_staff_approval');
+  }
+
   // auth-хвосты
   await db.exec(`
     CREATE TABLE IF NOT EXISTS refresh_tokens (
@@ -342,6 +364,55 @@ async function createStoreSchema(db) {
   `);
   await db.exec('CREATE INDEX IF NOT EXISTS idx_assignments_user_status ON assignments(user_id, status)');
   await db.exec('CREATE INDEX IF NOT EXISTS idx_assignments_status ON assignments(status)');
+
+  // --- Мягкая миграция: фото-подтверждение заказов ---
+  // photo_required — snapshot user_stores.require_order_photo на момент
+  //   назначения. 1 = перед завершением нужно загрузить 1–3 фото.
+  // photo_staff_approval_required — snapshot соответствующего флага.
+  // photo_approved_at / photo_approved_by — заполняются STAFF-подтверждением
+  //   (UI пока нет, поля готовы под будущий эпик).
+  // При замене/удалении фото сотрудником photo_approved_at сбрасывается
+  //   (см. OrderPhotoService.deletePhoto) — нужно новое подтверждение.
+  const asgCols = await db.all('PRAGMA table_info(assignments)');
+  if (!asgCols.some((c) => c.name === 'photo_required')) {
+    await db.exec('ALTER TABLE assignments ADD COLUMN photo_required INTEGER NOT NULL DEFAULT 0');
+    console.log('✅ assignments: добавлена колонка photo_required');
+  }
+  if (!asgCols.some((c) => c.name === 'photo_staff_approval_required')) {
+    await db.exec('ALTER TABLE assignments ADD COLUMN photo_staff_approval_required INTEGER NOT NULL DEFAULT 0');
+    console.log('✅ assignments: добавлена колонка photo_staff_approval_required');
+  }
+  if (!asgCols.some((c) => c.name === 'photo_approved_at')) {
+    await db.exec('ALTER TABLE assignments ADD COLUMN photo_approved_at INTEGER');
+    console.log('✅ assignments: добавлена колонка photo_approved_at');
+  }
+  if (!asgCols.some((c) => c.name === 'photo_approved_by')) {
+    await db.exec('ALTER TABLE assignments ADD COLUMN photo_approved_by INTEGER');
+    console.log('✅ assignments: добавлена колонка photo_approved_by');
+  }
+
+  // Фотографии подтверждения сборки (S3, отдельный bucket).
+  // Один заказ = 1–3 фото от сотрудника, назначенного на заказ.
+  // При завершении заказа фото НЕ удаляются — они нужны для просмотра
+  // в «Завершённых заказах». Очистка — scheduler, по TTL (365 дней).
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS order_photos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id TEXT NOT NULL,
+      user_id INTEGER NOT NULL,
+      s3_key TEXT NOT NULL,
+      file_name TEXT,
+      mime TEXT,
+      size INTEGER,
+      uploaded_at INTEGER NOT NULL
+    )
+  `);
+  await db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_order_photos_order ON order_photos(order_id, user_id)'
+  );
+  await db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_order_photos_uploaded ON order_photos(uploaded_at)'
+  );
 
   await db.exec(`
     CREATE TABLE IF NOT EXISTS warehouses (

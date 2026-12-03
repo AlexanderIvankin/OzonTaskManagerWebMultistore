@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -112,6 +113,8 @@ export const Users = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingUser, setEditingUser] = useState<User | null>(null);
+  // ID пользователя, для которого сейчас идёт toggle флага «📷 Фото»
+  const [togglingPhotoId, setTogglingPhotoId] = useState<number | null>(null);
   // Текстовое состояние коэффициента: инпут переведён на type="text" и
   // управляется строкой, чтобы ввод вида "123." / "123," не «затирался»,
   // как было с type="number" + parseFloat
@@ -353,6 +356,35 @@ export const Users = () => {
     }
   };
 
+  /**
+   * Быстрый toggle флага «📷 Фото» прямо из таблицы (без открытия модалки).
+   * Меняет только require_order_photo. Флаг staff_approval НЕ трогаем —
+   * если он был включён, при повторном включении вернётся как был
+   * (на случай «временно отключил»).
+   */
+  const handleTogglePhotoRequirement = async (user: User) => {
+    if (togglingPhotoId === user.id) return;
+    const next = !user.require_order_photo;
+    setTogglingPhotoId(user.id);
+    try {
+      await adminApi.updateUser(user.id, {
+        require_order_photo: next ? 1 : 0,
+      });
+      toast.success(
+        next
+          ? `📷 Фото теперь обязательны для ${user.name}`
+          : `📷 Фото отключены для ${user.name}`,
+      );
+      loadUsers();
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.error || err?.message || "Ошибка сохранения",
+      );
+    } finally {
+      setTogglingPhotoId(null);
+    }
+  };
+
   const handleFireUser = async (id: number) => {
     if (!confirm("Уволить пользователя?")) return;
     try {
@@ -563,19 +595,20 @@ export const Users = () => {
                   <TableHead className="text-center">Принтеры</TableHead>
                   <TableHead className="text-center">Коэф.</TableHead>
                   <TableHead className="text-center">Статус</TableHead>
+                  <TableHead className="text-center">Фото</TableHead>
                   <TableHead className="text-center">Действия</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={9} className="text-center">
+                    <TableCell colSpan={10} className="text-center">
                       Загрузка...
                     </TableCell>
                   </TableRow>
                 ) : users.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={9} className="text-center">
+                    <TableCell colSpan={10} className="text-center">
                       Нет сотрудников
                     </TableCell>
                   </TableRow>
@@ -622,6 +655,41 @@ export const Users = () => {
                         ) : (
                           <Badge variant="secondary">Не принимает</Badge>
                         )}
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <Button
+                          variant={
+                            user.require_order_photo ? "default" : "outline"
+                          }
+                          size="sm"
+                          onClick={() => handleTogglePhotoRequirement(user)}
+                          disabled={togglingPhotoId === user.id}
+                          className={
+                            user.require_order_photo
+                              ? "h-7 px-2 bg-green-600 text-white hover:bg-green-700"
+                              : "h-7 px-2 text-muted-foreground"
+                          }
+                          title={
+                            togglingPhotoId === user.id
+                              ? "Сохранение..."
+                              : user.require_order_photo
+                                ? user.require_order_photo_staff_approval
+                                  ? "📷 + подтверждение STAFF. Нажмите, чтобы отключить"
+                                  : "📷 Требуется фото сборки. Нажмите, чтобы отключить"
+                                : "📷 Фото не требуются. Нажмите, чтобы включить"
+                          }
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="inline-block align-middle -translate-y-[2px]"
+                          >
+                            📷
+                          </span>
+                          {user.require_order_photo &&
+                            user.require_order_photo_staff_approval && (
+                              <span className="ml-0.5">✔</span>
+                            )}
+                        </Button>
                       </TableCell>
                       <TableCell className="text-center space-x-1">
                         {/* Написать пользователю в поддержку */}
@@ -867,6 +935,67 @@ export const Users = () => {
                                             </SelectItem>
                                           </SelectContent>
                                         </Select>
+                                      </div>
+                                    </div>
+                                    {/* Фото-подтверждение (per-store) */}
+                                    <div className="space-y-3 rounded-md border p-3">
+                                      <Label className="text-sm font-semibold">
+                                        <span
+                                          aria-hidden="true"
+                                          className="inline-block align-middle -translate-y-[2px]"
+                                        >
+                                          📷
+                                        </span>{" "}
+                                        Фото-подтверждение сборки
+                                      </Label>
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="text-sm">
+                                          Требовать 1–3 фото перед завершением
+                                          заказа
+                                        </div>
+                                        <Switch
+                                          checked={
+                                            !!editingUser.require_order_photo
+                                          }
+                                          onCheckedChange={(checked) =>
+                                            setEditingUser({
+                                              ...editingUser,
+                                              require_order_photo: checked
+                                                ? 1
+                                                : 0,
+                                              // При выключении — сбрасываем approve
+                                              require_order_photo_staff_approval:
+                                                checked
+                                                  ? (editingUser.require_order_photo_staff_approval ??
+                                                    0)
+                                                  : 0,
+                                            })
+                                          }
+                                        />
+                                      </div>
+                                      <div className="flex items-center justify-between gap-2 opacity-100">
+                                        <div className="text-sm">
+                                          Требовать подтверждения STAFF
+                                          <span className="block text-xs text-muted-foreground">
+                                            (UI подтверждения пока не
+                                            реализовано)
+                                          </span>
+                                        </div>
+                                        <Switch
+                                          checked={
+                                            !!editingUser.require_order_photo_staff_approval
+                                          }
+                                          onCheckedChange={(checked) =>
+                                            setEditingUser({
+                                              ...editingUser,
+                                              require_order_photo_staff_approval:
+                                                checked ? 1 : 0,
+                                            })
+                                          }
+                                          disabled={
+                                            !editingUser.require_order_photo
+                                          }
+                                        />
                                       </div>
                                     </div>
                                     <div className="flex justify-end gap-2 pt-4">

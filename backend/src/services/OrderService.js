@@ -16,6 +16,7 @@ const {
 const EarningsService = require('./EarningsService');
 const ModelService = require('./ModelService');
 const StoredReturnsService = require('./StoredReturnsService');
+const OrderPhotoService = require('./OrderPhotoService');
 const { mergeLabelBuffersIfNeeded } = require('../utils');
 
 // Статусы Ozon, в которых заказ считается «живым» для сотрудника:
@@ -180,6 +181,15 @@ class OrderService {
           reason: 'Сотрудник отсутствует или уволен',
         }, { storeId });
         this.forgetOrderState(storeId, orderId, { prunePhotos: true });
+        // Удаляем фото заказа из S3
+        try {
+          await OrderPhotoService.deleteAllForOrder(storeId, orderId);
+        } catch (photoErr) {
+          console.warn(
+            `[CLEAN][store ${storeId}] Не удалось удалить фото ${orderId}:`,
+            photoErr.message
+          );
+        }
         continue;
       }
 
@@ -199,6 +209,15 @@ class OrderService {
         reason: 'Заказ более не актуален',
       }, { storeId });
       this.forgetOrderState(storeId, orderId, { prunePhotos: true });
+      // Удаляем фото заказа из S3
+      try {
+        await OrderPhotoService.deleteAllForOrder(storeId, orderId);
+      } catch (photoErr) {
+        console.warn(
+          `[CLEAN][store ${storeId}] Не удалось удалить фото ${orderId}:`,
+          photoErr.message
+        );
+      }
     }
 
     console.log(`[OrderService][store ${storeId}] cleanExpiredAssignments завершена`);
@@ -364,6 +383,11 @@ class OrderService {
         throw new Error(`Сотрудник ${employee.name} уволен в магазине ${storeId}.`);
       }
 
+      // Snapshot флагов фото-подтверждения — чтобы включение флага
+      // после назначения не «догоняло» уже выданный заказ.
+      const photoRequired = storeRecord.require_order_photo ? 1 : 0;
+      const photoStaffApprovalRequired = storeRecord.require_order_photo_staff_approval ? 1 : 0;
+
       // Создателю ('god') заказы не назначаются — он вне списков сотрудников.
       // Исключение: Создатель может назначить заказ самому себе (для тестов).
       if (employee.role === 'god') {
@@ -380,7 +404,10 @@ class OrderService {
       await this.clearOrderState(storeId, orderId);
 
       // Назначение в БД (store-N.db)
-      await Assignment.assign(storeId, orderId, userId);
+      await Assignment.assign(storeId, orderId, userId, {
+        photoRequired,
+        photoStaffApprovalRequired,
+      });
       assignedInDb = true;
       console.log(`[ASSIGN][store ${storeId}] Заказ ${orderId} записан в БД за сотрудником ${employee.name}`);
 
@@ -518,7 +545,9 @@ class OrderService {
     try {
       const db = getStoreDB(storeId);
       const assignment = await db.get(
-        'SELECT status FROM assignments WHERE order_id = ? AND user_id = ? AND status = "assigned"',
+        `SELECT status, photo_required, photo_staff_approval_required, photo_approved_at
+         FROM assignments
+         WHERE order_id = ? AND user_id = ? AND status = "assigned"`,
         orderId, userId
       );
       if (!assignment) {
@@ -534,6 +563,26 @@ class OrderService {
           return { success: true, alreadyCompleted: true, earnings: 0, labelAvailable: false };
         }
         throw new Error(`Заказ ${orderId} уже завершён или не найден.`);
+      }
+
+      // === GATE: фото-подтверждение сборки ===
+      // Snapshot на момент назначения: если флаг был выключен — заказ
+      // можно завершить без фото, даже если сейчас флаг включён.
+      if (assignment.photo_required) {
+        const photoRow = await db.get(
+          'SELECT COUNT(*) AS cnt FROM order_photos WHERE order_id = ? AND user_id = ?',
+          orderId, userId
+        );
+        if (!photoRow || photoRow.cnt === 0) {
+          throw new Error(
+            'Перед завершением заказа загрузите 1–3 фото собранного заказа.'
+          );
+        }
+        if (assignment.photo_staff_approval_required && !assignment.photo_approved_at) {
+          throw new Error(
+            'Фотографии ожидают подтверждения персонала — завершение пока недоступно.'
+          );
+        }
       }
 
       const user = await User.getById(userId);
@@ -797,6 +846,15 @@ class OrderService {
 
     await db.run('DELETE FROM assignments WHERE order_id = ?', orderId);
     this.forgetOrderState(storeId, orderId);
+    // Удаляем фото заказа из S3 (best effort — не блокируем отмену)
+    try {
+      await OrderPhotoService.deleteAllForOrder(storeId, orderId);
+    } catch (photoErr) {
+      console.warn(
+        `[CANCEL][store ${storeId}] Не удалось удалить фото ${orderId}:`,
+        photoErr.message
+      );
+    }
     await UserStats.incrementCanceled(storeId, userId);
 
     const cancelledUser = await User.getById(userId);
@@ -824,6 +882,15 @@ class OrderService {
     const userId = assignment.user_id;
     await db.run('DELETE FROM assignments WHERE order_id = ?', orderId);
     this.forgetOrderState(storeId, orderId);
+    // Удаляем фото заказа из S3 (best effort — не блокируем отмену)
+    try {
+      await OrderPhotoService.deleteAllForOrder(storeId, orderId);
+    } catch (photoErr) {
+      console.warn(
+        `[UNASSIGN][store ${storeId}] Не удалось удалить фото ${orderId}:`,
+        photoErr.message
+      );
+    }
 
     const unassignedUser = await User.getById(userId);
     NotificationService.notifyUser(userId, 'order_unassigned', {
@@ -1279,6 +1346,18 @@ class OrderService {
       }
     }
 
+    // Фото-подтверждение: batch-обогащение (для gate на «Завершить»)
+    try {
+      const orderIds = result.map((r) => r.orderId);
+      const photoStatesMap = await Assignment.getPhotoStatesBatch(storeId, orderIds);
+      for (const r of result) {
+        r.photoState = photoStatesMap.get(r.orderId) || null;
+      }
+    } catch (photoErr) {
+      console.error(`[buildActiveOrders][store ${storeId}] photoStates:`, photoErr.message);
+      for (const r of result) r.photoState = null;
+    }
+
     return result;
   }
 
@@ -1387,6 +1466,18 @@ class OrderService {
         r.clientBlacklisted = false;
         r.clientBlacklistReason = null;
       }
+    }
+
+    // Фото-подтверждение: batch-обогащение
+    try {
+      const orderIds = result.map((r) => r.orderId);
+      const photoStatesMap = await Assignment.getPhotoStatesBatch(storeId, orderIds);
+      for (const r of result) {
+        r.photoState = photoStatesMap.get(r.orderId) || null;
+      }
+    } catch (photoErr) {
+      console.error(`[buildCompletedOrdersAwaitingDeliver][store ${storeId}] photoStates:`, photoErr.message);
+      for (const r of result) r.photoState = null;
     }
 
     return result;

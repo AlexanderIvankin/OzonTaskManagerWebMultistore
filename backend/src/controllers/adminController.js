@@ -5,6 +5,7 @@ const { User, UserStore, Assignment, UserStats, Earnings, Warehouse, ProductStat
 const SyncService = require('../services/SyncService');
 const OzonService = require('../services/OzonService');
 const OrderService = require('../services/OrderService');
+const OrderPhotoService = require('../services/OrderPhotoService');
 const EarningsService = require('../services/EarningsService');
 const MaterialsService = require('../services/MaterialsService');
 const BackupService = require('../services/BackupService');
@@ -91,6 +92,38 @@ exports.getUsers = async (req, res, next) => {
         if (!allInStoreIds.has(u.id)) return true;
         return false;
       });
+    }
+
+    // Batch-обогащение флагами фото-подтверждения (per-store, user_stores).
+    // Делаем один запрос — не N+1 на каждого user.
+    try {
+      const usersDb = getUsersDB();
+      const ids = users.map((u) => u.id);
+      if (ids.length) {
+        const placeholders = ids.map(() => '?').join(',');
+        const rows = await usersDb.all(
+          `SELECT user_id, require_order_photo, require_order_photo_staff_approval
+           FROM user_stores
+           WHERE store_id = ? AND user_id IN (${placeholders})`,
+          String(storeId), ...ids
+        );
+        const flagMap = new Map();
+        for (const r of rows) {
+          flagMap.set(r.user_id, {
+            require_order_photo: r.require_order_photo ? 1 : 0,
+            require_order_photo_staff_approval: r.require_order_photo_staff_approval ? 1 : 0,
+          });
+        }
+        users = users.map((u) => ({
+          ...u,
+          ...(flagMap.get(u.id) || {
+            require_order_photo: 0,
+            require_order_photo_staff_approval: 0,
+          }),
+        }));
+      }
+    } catch (photoFlagsErr) {
+      console.warn('[getUsers] photo flags:', photoFlagsErr.message);
     }
 
     if (withWarehouses === 'true') {
@@ -206,7 +239,10 @@ exports.updateUser = async (req, res, next) => {
   try {
     const storeId = req.storeId;
     const userId = parseInt(req.params.id);
-    const { name, phone, capacity, earnings_factor, role, is_fired, taking_orders } = req.body;
+    const {
+      name, phone, capacity, earnings_factor, role, is_fired, taking_orders,
+      require_order_photo, require_order_photo_staff_approval,
+    } = req.body;
 
     const target = await User.getById(userId);
     if (!target) return res.status(404).json({ error: 'User not found' });
@@ -273,6 +309,13 @@ exports.updateUser = async (req, res, next) => {
     if (role !== undefined) storeFields.role = role;
     if (is_fired !== undefined) storeFields.is_fired = is_fired ? 1 : 0;
     if (normalizedFactor !== undefined) storeFields.earnings_factor = normalizedFactor;
+    if (require_order_photo !== undefined) {
+      storeFields.require_order_photo = require_order_photo ? 1 : 0;
+    }
+    if (require_order_photo_staff_approval !== undefined) {
+      storeFields.require_order_photo_staff_approval =
+        require_order_photo_staff_approval ? 1 : 0;
+    }
 
     // Если у пользователя ещё нет записи в user_stores и приходят store-поля —
     // создаём её (например, назначение сотрудником через редактирование).
@@ -864,7 +907,7 @@ exports.getActiveOrdersAll = async (req, res, next) => {
     }
 
     res.json(result);
-    
+
   } catch (err) {
     console.error(`[getActiveOrdersAll][store ${req.storeId}] Ошибка:`, err);
     next(err);
@@ -1757,6 +1800,35 @@ exports.deleteModel = async (req, res, next) => {
     res.json({ message: `Модель ${normalized} удалена` });
   } catch (err) {
     console.error('[deleteModel] Ошибка:', err);
+    next(err);
+  }
+};
+
+// ============================================================================
+// --- ФОТО-ПОДТВЕРЖДЕНИЕ ЗАКАЗОВ ---
+// ============================================================================
+
+/**
+ * GET /api/admin/orders/:orderId/photos
+ * Все фото заказа (для просмотра в CompletedOrders).
+ * Возвращает presigned URL для каждого фото + текущее состояние snapshot'а.
+ */
+exports.getOrderPhotosForAdmin = async (req, res, next) => {
+  try {
+    const storeId = req.storeId;
+    const { orderId } = req.params;
+
+    const photos = await OrderPhotoService.listByOrder(storeId, orderId);
+    const state = await Assignment.getPhotoState(storeId, orderId);
+
+    res.json({
+      orderId,
+      photos,
+      state,
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    console.error('[getOrderPhotosForAdmin] Ошибка:', err);
     next(err);
   }
 };
