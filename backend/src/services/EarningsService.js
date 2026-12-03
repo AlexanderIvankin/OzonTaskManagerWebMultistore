@@ -202,6 +202,49 @@ class EarningsService {
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
       });
     }
+    // === ИТОГОВАЯ СТРОКА «ВСЕГО» ===
+    // Суммы по всем финансовым колонкам + общее число заказов.
+    // «Средний чек» в итоге = общая база / общее число заказов
+    // (это «средний чек по всем заказам», а не среднее арифметическое
+    // средних чеков — иначе сотрудник с 1 заказом весил бы столько же,
+    // сколько с 100).
+    const totalOrders = rows.reduce(
+      (s, r) => s + (Number(r['Количество заказов']) || 0),
+      0,
+    );
+    const totalBase = rows.reduce(
+      (s, r) => s + (parseFloat(r['Базовый заработок']) || 0),
+      0,
+    );
+    const totalAdj = rows.reduce(
+      (s, r) => s + (parseFloat(r['Корректировки']) || 0),
+      0,
+    );
+    const totalSum = totalBase + totalAdj;
+    const avgCheckTotal =
+      totalOrders > 0 ? (totalBase / totalOrders).toFixed(2) : '0.00';
+
+    const totalRow = worksheet.addRow([
+      'ВСЕГО',                // A — сольётся с B
+      '',                     // B — уйдёт в merge
+      totalOrders,            // C
+      avgCheckTotal,          // D
+      totalBase.toFixed(2),   // E
+      totalAdj.toFixed(2),    // F
+      totalSum.toFixed(2),    // G
+    ]);
+
+    // Объединение A:B в последней строке — как «Склады» в team-info:
+    // A — верхний левый угол merge, значение B отбрасывается.
+    const lastRowNum = totalRow.number;
+    worksheet.mergeCells(`A${lastRowNum}:B${lastRowNum}`);
+
+    totalRow.eachCell((cell) => {
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      cell.font = { bold: true };
+      // Тонкая верхняя граница — визуально отделяем итог от данных
+      cell.border = { top: { style: 'thin' } };
+    });
     const columnWidths = [15, 40, 25, 15, 20, 20, 25];
     worksheet.columns.forEach((col, index) => {
       col.width = columnWidths[index] || 20;
