@@ -9,6 +9,8 @@ backend/outputs/
 
 backend/models-cache/
 
+backend/logs/
+
 backend/bot*.db*
 backend/bot_web*.db*
 backend/notifications*.db*
