@@ -85,7 +85,16 @@ class EarningsService {
 
   /**
    * Экспорт заработка за месяц в Excel (для конкретного магазина).
-   * Файл: outputs/store-<id>_monthly_earnings_<YYYY-MM>.xlsx
+   * Файл: outputs/store-<id>/monthly_earnings-<id>_<YYYY-MM>.xlsx
+   *
+   * Колонки:
+   *   • Базовый заработок   — SUM(earnings_history.amount) за период
+   *   • Корректировки       — SUM(earnings_adjustments.amount) за период
+   *   • Суммарный заработок — Базовый + Корректировки
+   *
+   * Сотрудник, у которого за период ТОЛЬКО корректировки (без заказов),
+   * тоже попадает в отчёт — иначе ручные начисления «терялись» бы.
+   *
    * @param {string|number} storeId
    * @param {string|null} monthStr — YYYY-MM (null = текущий месяц)
    * @returns {Promise<string>} путь к файлу
@@ -109,54 +118,91 @@ class EarningsService {
       toDate = new Date(year, month + 1, 1).getTime() - 1;
     }
 
-    // История из БД магазина (JOIN с usersdb.users для имени)
+    // История заработка + корректировки за тот же период — двумя запросами.
     const earningsData = await Earnings.getAllHistoryForPeriod(storeId, fromDate, toDate);
-    if (!earningsData.length) {
+    const adjustmentsData = await Earnings.getAllAdjustmentsForPeriod(storeId, fromDate, toDate);
+
+    if (!earningsData.length && !adjustmentsData.length) {
       throw new Error('Нет данных о заработке за указанный период.');
     }
 
+    // Собираем по user_id: базовый заработок + количество заказов + корректировки.
+    // Используем Map, чтобы сотрудники, у которых есть ТОЛЬКО корректировки
+    // (без заказов за период), тоже попали в отчёт.
     const userMap = new Map();
-    for (const row of earningsData) {
-      const userId = row.id;
+
+    const ensureUser = (userId, name) => {
       if (!userMap.has(userId)) {
         userMap.set(userId, {
-          name: row.name,
+          name: name || `ID ${userId}`,
           totalAmount: 0,
           orderCount: 0,
+          adjustmentAmount: 0,
         });
+      } else if (name && !userMap.get(userId).name) {
+        userMap.get(userId).name = name;
       }
-      const user = userMap.get(userId);
-      user.totalAmount += row.amount;
+      return userMap.get(userId);
+    };
+
+    for (const row of earningsData) {
+      const user = ensureUser(row.id, row.name);
+      user.totalAmount += Number(row.amount) || 0;
       user.orderCount += 1;
+    }
+
+    for (const row of adjustmentsData) {
+      const user = ensureUser(row.id, row.name);
+      user.adjustmentAmount += Number(row.amount) || 0;
     }
 
     const rows = [];
     for (const [userId, user] of userMap) {
+      const total = user.totalAmount + user.adjustmentAmount;
       rows.push({
         'ID сотрудника': userId,
         'Сотрудник': user.name,
         'Количество заказов': user.orderCount,
-        'Средний чек': (user.orderCount > 0 ? (user.totalAmount / user.orderCount).toFixed(2) : 0),
-        'Заработок': user.totalAmount.toFixed(2),
+        'Средний чек':
+          user.orderCount > 0
+            ? (user.totalAmount / user.orderCount).toFixed(2)
+            : '0.00',
+        'Базовый заработок': user.totalAmount.toFixed(2),
+        'Корректировки': user.adjustmentAmount.toFixed(2),
+        'Суммарный заработок': total.toFixed(2),
       });
     }
-    rows.sort((a, b) => parseFloat(b['Заработок']) - parseFloat(a['Заработок']));
+    // Сортировка по суммарному заработку (а не по базовому) — так виднее
+    // итоговые суммы с учётом корректировок.
+    rows.sort(
+      (a, b) =>
+        parseFloat(b['Суммарный заработок']) -
+        parseFloat(a['Суммарный заработок'])
+    );
 
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('Заработок (месяц)');
-    const headers = ['ID сотрудника', 'Сотрудник', 'Количество заказов', 'Средний чек', 'Заработок'];
+    const headers = [
+      'ID сотрудника',
+      'Сотрудник',
+      'Количество заказов',
+      'Средний чек',
+      'Базовый заработок',
+      'Корректировки',
+      'Суммарный заработок',
+    ];
     const headerRow = worksheet.addRow(headers);
-    headerRow.eachCell(cell => {
+    headerRow.eachCell((cell) => {
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
       cell.font = { bold: true };
     });
     for (const rowData of rows) {
       const row = worksheet.addRow(Object.values(rowData));
-      row.eachCell(cell => {
+      row.eachCell((cell) => {
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
       });
     }
-    const columnWidths = [15, 40, 25, 15, 20];
+    const columnWidths = [15, 40, 25, 15, 20, 20, 25];
     worksheet.columns.forEach((col, index) => {
       col.width = columnWidths[index] || 20;
     });
