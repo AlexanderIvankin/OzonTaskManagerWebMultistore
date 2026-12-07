@@ -8,6 +8,7 @@ import { Register } from "./pages/Register/Register";
 import { VerifyEmail } from "./pages/VerifyEmail/VerifyEmail";
 import { ResetPassword } from "./pages/ResetPassword/ResetPassword";
 import { Profile } from "./pages/Profile/Profile";
+import { GlobalSettings } from "./pages/Settings/GlobalSettings";
 import { MyStores } from "./pages/MyStores/MyStores";
 import { MyMaterials } from "./pages/MyMaterials/MyMaterials";
 import { Orders } from "./pages/Orders/Orders";
@@ -52,6 +53,22 @@ function App() {
         <Route element={<ProtectedRoute />}>
           <Route element={<Layout />}>
             <Route path="/profile" element={<Profile />} />
+            <Route
+              path="/settings"
+              element={
+                <ProtectedRoute
+                  allowedRoles={[
+                    "user",
+                    "employee",
+                    "moderator",
+                    "admin",
+                    "god",
+                  ]}
+                >
+                  <GlobalSettings />
+                </ProtectedRoute>
+              }
+            />
             <Route path="/stores" element={<MyStores />} />
             <Route
               path="/my-materials"
@@ -121,7 +138,10 @@ function App() {
                 element={<CompletedOrders />}
               />
               <Route path="/admin/returns" element={<ReturnsManagement />} />
-              <Route path="/admin/stored-returns" element={<StoredReturnsManagement />} />
+              <Route
+                path="/admin/stored-returns"
+                element={<StoredReturnsManagement />}
+              />
               <Route path="/admin/materials" element={<Materials />} />
               <Route path="/admin/models" element={<Models />} />
               <Route path="/admin/earnings" element={<EarningsManagement />} />

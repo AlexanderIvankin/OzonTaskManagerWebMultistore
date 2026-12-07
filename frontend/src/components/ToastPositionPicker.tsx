@@ -38,10 +38,12 @@ export const ToastPositionPicker = () => {
   return (
     <div className="space-y-4">
       <div className="text-center">
-        <Label className="text-sm justify-center">Позиция всплывающих оповещений</Label>
+        <Label className="text-sm justify-center">
+          Позиция всплывающих оповещений
+        </Label>
         <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-          Настройка хранится <b>только на этом устройстве</b>. На другом
-          браузере или телефоне можно выбрать другую позицию.
+          Настройка хранится <b>на этом устройстве</b> — во всех магазинах
+          сразу. На другом браузере или телефоне можно выбрать другую позицию.
         </p>
       </div>
 

@@ -20,6 +20,8 @@ import { Badge } from "@/components/ui/badge";
 import { Toaster, toast } from "sonner";
 import { notificationsApi } from "../../api/notifications";
 import { getStoredTheme, toggleTheme, Theme } from "../../lib/theme";
+import { getStoredToastPosition } from "../../lib/toastPosition";
+import { setToastPosition as setToastPositionAction } from "../../store/preferencesSlice";
 import {
   disconnectSocket,
   onNotificationNew,
@@ -106,7 +108,6 @@ export const Layout = () => {
   // Разблокировка звука и системных уведомлений вынесена в main.tsx
   // (initNotificationSoundUnlock) — она должна работать ещё на странице логина,
   // до монтирования Layout, иначе первый жест пользователя не засчитывается.
-
   useEffect(() => {
     loadUnread();
 
@@ -182,6 +183,27 @@ export const Layout = () => {
       navigator.serviceWorker.removeEventListener("message", onMessage);
     };
   }, [loadUnread]);
+
+  // Синхронизация позиции toast между вкладками и поддоменами.
+  // Cookie общая на .na3d.ru — при возврате на вкладку (focus) и при
+  // появлении из фона (visibilitychange) подтягиваем актуальное значение
+  // и обновляем Redux → Toaster и Picker перерисуются.
+  useEffect(() => {
+    const sync = () => {
+      const fresh = getStoredToastPosition();
+      dispatch(setToastPositionAction(fresh));
+    };
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    // storage-event работает только внутри одного origin (другие вкладки
+    // того же поддомена) — тоже полезно, дёшево.
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [dispatch]);
 
   // Fade-подсказка о скролле: высота растёт/уменьшается в зависимости от
   // позиции. В самом верху topFade = 0, bottomFade = MAX (сильно намекает
@@ -324,7 +346,6 @@ export const Layout = () => {
                 <span className="hidden md:inline md:ml-2">Магазины</span>
               </a>
             )}
-
             {/* «Профиль» — всегда. В глобальном контексте: GlobalProfile
               (личные данные + настройки). В магазинном: StoreProfile. */}
             <NavLink to="/profile" className={navClass}>
@@ -337,6 +358,14 @@ export const Layout = () => {
               <span className="hidden md:inline md:ml-2">Профиль</span>
             </NavLink>
 
+            {/* «Настройки» - одинаково на любом домене */}
+            {user?.role !== "guest" && (
+              <NavLink to="/settings" className={navClass}>
+                <span aria-hidden="true">⚙️</span>
+                <span className="hidden md:inline md:ml-2">Настройки</span>
+              </NavLink>
+            )}
+
             {/* «Материалы» — личный набор сотрудника (какие цвета каких материалов
     у него есть). Глобальная настройка: данные общие для всех магазинов,
     поэтому ссылка только в глобальном контексте (root-домен).
@@ -348,7 +377,6 @@ export const Layout = () => {
                   <span className="hidden md:inline md:ml-2">Материалы</span>
                 </NavLink>
               )}
-
             {/* «Заказы» — только в магазинном контексте */}
             {!isGlobalContext &&
               ["employee", "moderator", "admin", "god"].includes(
@@ -359,7 +387,6 @@ export const Layout = () => {
                   <span className="hidden md:inline md:ml-2">Мои заказы</span>
                 </NavLink>
               )}
-
             {/* Мой склад — только в магазинном контексте */}
             {!isGlobalContext &&
               ["employee", "moderator", "admin", "god"].includes(
@@ -370,7 +397,6 @@ export const Layout = () => {
                   <span className="hidden md:inline md:ml-2">Мой склад</span>
                 </NavLink>
               )}
-
             {/* «Оповещения» — всегда */}
             <NavLink
               to="/notifications"
@@ -392,7 +418,6 @@ export const Layout = () => {
                 </Badge>
               )}
             </NavLink>
-
             {/* «Поддержка» — сквозная, доступна всем (user + staff) */}
             {user?.role !== "guest" && (
               <NavLink
@@ -416,7 +441,6 @@ export const Layout = () => {
                 )}
               </NavLink>
             )}
-
             {/* Админка — только в магазинном контексте */}
             {!isGlobalContext &&
               ["moderator", "admin", "god"].includes(user?.role || "") && (
