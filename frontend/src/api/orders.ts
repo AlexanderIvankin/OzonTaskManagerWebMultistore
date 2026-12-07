@@ -212,7 +212,11 @@ export const ordersApi = {
         `/user/orders/${encodeURIComponent(orderId)}/photos`,
         formData,
         {
-          // НЕ ставим Content-Type вручную: axios добавит его с boundary
+          // ⚠️ Обязательно: дефолт из api/index.ts (application/json)
+          // не перезаписывается при FormData в axios этой версии.
+          // Значение `undefined` сбрасывает дефолт — axios сам поставит
+          // multipart/form-data с boundary.
+          headers: { "Content-Type": undefined },
           timeout: 180000, // 3 файла × 15 МБ на медленном канале
         },
       )
