@@ -213,7 +213,7 @@ export const ordersApi = {
         formData,
         {
           // НЕ ставим Content-Type вручную: axios добавит его с boundary
-          timeout: 180000, // 3 файла × 10 МБ на медленном канале
+          timeout: 180000, // 3 файла × 15 МБ на медленном канале
         },
       )
       .then((res) => res.data);
