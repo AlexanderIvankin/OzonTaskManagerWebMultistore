@@ -19,8 +19,8 @@ const storedReturnsUpload = multer({
   },
 });
 
-// Фото-подтверждение заказов: до 3 файлов, до 10 МБ каждый, JPEG/PNG/WebP.
-// memoryStorage — 30 МБ на заказ, прямая заливка в S3 без записи на диск.
+// Фото-подтверждение заказов: до 3 файлов, до 15 МБ каждый, JPEG/PNG/WebP.
+// memoryStorage — 45 МБ на заказ, прямая заливка в S3 без записи на диск.
 const orderPhotosUpload = multer({
   storage: multer.memoryStorage(),
   limits: {

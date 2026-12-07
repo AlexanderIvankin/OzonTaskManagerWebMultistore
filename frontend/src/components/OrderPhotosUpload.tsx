@@ -117,7 +117,7 @@ export const OrderPhotosUpload = ({
       } else if (err?.response?.status === 413) {
         toast.error(
           err.response.data?.error ||
-            "Файл слишком большой. Максимум 10 МБ на одно фото.",
+            "Файл слишком большой. Максимум 15 МБ на одно фото.",
         );
       } else {
         toast.error(
