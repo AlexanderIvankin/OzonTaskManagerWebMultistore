@@ -153,7 +153,7 @@ export const MyMaterials = () => {
 
   return (
     <div className="container mx-auto py-6 max-w-4xl space-y-6">
-      <div className="text-center md:text-start">
+      <div className="text-center">
         <h1 className="text-2xl font-bold">🎨 Материалы</h1>
         <p className="flex flex-col text-sm text-muted-foreground mt-1">
           Отметьте, какие цвета каждого материала у вас есть. Набор общий для

@@ -445,7 +445,7 @@ export const Layout = () => {
             {!isGlobalContext &&
               ["moderator", "admin", "god"].includes(user?.role || "") && (
                 <NavLink to="/admin" end className={navClass}>
-                  <span aria-hidden="true">⚙️</span>
+                  <span aria-hidden="true">🛠️</span>
                   <span className="hidden md:inline md:ml-2">Админка</span>
                 </NavLink>
               )}
