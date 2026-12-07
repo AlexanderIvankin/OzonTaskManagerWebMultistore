@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ordersApi } from "../api/orders";
 import type { OrderPhoto, OrderPhotoState } from "../api/admin";
+import { compressImage } from "../lib/imageCompress";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
@@ -82,7 +83,11 @@ export const OrderPhotosUpload = ({
 
     setUploading(true);
     try {
-      const res = await ordersApi.uploadOrderPhotos(orderId, toUpload);
+      // Сжимаем все фото параллельно (это canvas, работает в UI-потоке, но быстро)
+      const compressed = await Promise.all(
+        toUpload.map((f) => compressImage(f)),
+      );
+      const res = await ordersApi.uploadOrderPhotos(orderId, compressed);
       toast.success(res.message || `Загружено ${toUpload.length} фото`);
       if (res.errors?.length) {
         toast.warning(
@@ -92,11 +97,35 @@ export const OrderPhotosUpload = ({
       await loadPhotos();
       onChanged();
     } catch (err: any) {
-      toast.error(
-        err?.response?.data?.error ||
-          err?.message ||
-          "Не удалось загрузить фото",
-      );
+      // Различаем «сеть/таймаут» и «серверную ошибку»:
+      // — Network Error / ECONNABORTED — обрыв или медленный канал,
+      //   подсказываем пользователю, что делать (а не «Internal error»).
+      // — 413 — файл слишком большой (бэк прислал JSON с деталями).
+      // — остальное — показываем серверный error как есть.
+      const isNetwork =
+        err?.message === "Network Error" || err?.code === "ERR_NETWORK";
+      const isTimeout =
+        err?.code === "ECONNABORTED" ||
+        (typeof err?.message === "string" &&
+          err.message.toLowerCase().includes("timeout"));
+
+      if (isNetwork || isTimeout) {
+        toast.error(
+          "Соединение прервалось или слишком медленное. " +
+            "Попробуйте загрузить меньше фото за раз или переключитесь на Wi-Fi.",
+        );
+      } else if (err?.response?.status === 413) {
+        toast.error(
+          err.response.data?.error ||
+            "Файл слишком большой. Максимум 10 МБ на одно фото.",
+        );
+      } else {
+        toast.error(
+          err?.response?.data?.error ||
+            err?.message ||
+            "Не удалось загрузить фото",
+        );
+      }
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";

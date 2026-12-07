@@ -164,6 +164,19 @@ app.use((err, req, res, _next) => {
     return res.status(413).json({ error: 'Файл слишком большой' });
   }
 
+  if (err.code === 'LIMIT_FILE_COUNT') {
+    return res.status(413).json({
+      error: `Слишком много файлов. Максимум ${config.orderPhotos.maxFiles} на заказ.`,
+      code: 'LIMIT_FILE_COUNT',
+    });
+  }
+  if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+    return res.status(400).json({
+      error: 'Неожиданное поле с файлом. Ожидается "photos".',
+      code: 'LIMIT_UNEXPECTED_FILE',
+    });
+  }
+
   // multer "Request aborted" — клиент отменил upload. Не ошибка сервера.
   if (err.message === 'Request aborted' || err.code === 'ECONNABORTED') {
     console.warn(`[Express] Client aborted request: ${req.method} ${req.path}`);

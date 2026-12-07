@@ -123,7 +123,10 @@ class EarningsService {
     const adjustmentsData = await Earnings.getAllAdjustmentsForPeriod(storeId, fromDate, toDate);
 
     if (!earningsData.length && !adjustmentsData.length) {
-      throw new Error('Нет данных о заработке за указанный период.');
+      const err = new Error('Нет данных о заработке за указанный период.');
+      err.code = 'NO_EARNINGS_DATA';   // сигнал: не ошибка, а «нет данных»
+      err.isClientError = true;
+      throw err;
     }
 
     // Собираем по user_id: базовый заработок + количество заказов + корректировки.

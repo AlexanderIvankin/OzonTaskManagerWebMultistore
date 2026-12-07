@@ -979,7 +979,7 @@ exports.exportMonthlyEarnings = async (req, res, next) => {
     res.download(filePath);
   } catch (err) {
     console.error(`[exportMonthlyEarnings][store ${req.storeId}] Ошибка:`, err);
-    if (err.message && err.message.includes('Нет данных')) {
+    if (err.code === 'NO_EARNINGS_DATA' || (err.message && err.message.includes('Нет данных'))) {
       return res.status(404).json({ error: err.message });
     }
     next(err);

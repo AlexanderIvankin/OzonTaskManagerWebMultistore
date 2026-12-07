@@ -212,8 +212,8 @@ export const ordersApi = {
         `/user/orders/${encodeURIComponent(orderId)}/photos`,
         formData,
         {
-          headers: { "Content-Type": "multipart/form-data" },
-          timeout: 60000, // 3 файла × 10 МБ на медленном канале
+          // НЕ ставим Content-Type вручную: axios добавит его с boundary
+          timeout: 180000, // 3 файла × 10 МБ на медленном канале
         },
       )
       .then((res) => res.data);

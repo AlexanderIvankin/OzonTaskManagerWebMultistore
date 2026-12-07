@@ -45,7 +45,7 @@ export const MyStores = () => {
 
   return (
     <div className="container mx-auto max-w-5xl py-10 space-y-6">
-      <h1 className="text-2xl font-bold text-center">🏬 Магазины</h1>
+      <h1 className="text-2xl font-bold text-center md:text-start">🏬 Магазины</h1>
       <Card>
         <CardHeader className="flex flex-col items-center justify-center text-center">
           <CardTitle className="text-lg">Мои магазины</CardTitle>

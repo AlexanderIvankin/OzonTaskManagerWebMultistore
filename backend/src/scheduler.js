@@ -578,8 +578,21 @@ const monthlyExportRunner = createPerStoreMonthlyRunner({
       `${prevMonth.getFullYear()}-` +
       `${String(prevMonth.getMonth() + 1).padStart(2, '0')}`;
 
-    console.log(`[SCHEDULER][store ${storeId}] Запуск экспорта заработка за ${monthStr}`);
-    const outputPath = await EarningsService.exportMonthlyEarnings(storeId, monthStr);
+    let outputPath;
+    try {
+      console.log(`[SCHEDULER][store ${storeId}] Запуск экспорта заработка за ${monthStr}`);
+      outputPath = await EarningsService.exportMonthlyEarnings(storeId, monthStr);
+    } catch (err) {
+      // «Нет данных» — не провал. Логируем info и НЕ бросаем дальше:
+      // без throw gate.onSuccess() сработает → retry не будет.
+      if (err.code === 'NO_EARNINGS_DATA') {
+        console.log(
+          `[SCHEDULER][store ${storeId}] Экспорт заработка за ${monthStr}: нет данных — пропускаю`
+        );
+        return;
+      }
+      throw err;
+    }
 
     const baseName = outputPath ? path.basename(outputPath) : null;
     NotificationService.notifyStaff(

@@ -116,7 +116,7 @@ export const GlobalSettings = () => {
 
   return (
     <div className="container mx-auto py-10 max-w-5xl space-y-6">
-      <div className="text-center">
+      <div className="text-center md:text-start">
         <h1 className="text-2xl font-bold">⚙️ Настройки</h1>
         <p className="text-sm text-muted-foreground mt-1">
           Действуют во всех магазинах, где вы работаете.
