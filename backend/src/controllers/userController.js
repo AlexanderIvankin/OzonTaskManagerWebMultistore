@@ -343,9 +343,9 @@ exports.getSentLabel = async (req, res, next) => {
  * в статусе 'assigned' (до завершения). После завершения — нельзя.
  */
 exports.uploadOrderPhotos = async (req, res, next) => {
-  console.log('[uploadOrderPhotos] Content-Type:', req.headers['content-type']);
-  console.log('[uploadOrderPhotos] files type:', Array.isArray(req.files) ? `array(${req.files.length})` : typeof req.files);
-  console.log('[uploadOrderPhotos] body keys:', Object.keys(req.body || {}));
+  // console.log('[uploadOrderPhotos] Content-Type:', req.headers['content-type']);
+  // console.log('[uploadOrderPhotos] files type:', Array.isArray(req.files) ? `array(${req.files.length})` : typeof req.files);
+  // console.log('[uploadOrderPhotos] body keys:', Object.keys(req.body || {}));
   try {
     const storeId = req.storeId;
     const userId = req.user.id;
