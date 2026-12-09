@@ -101,7 +101,7 @@ export const OrderPhotosModal = ({
               </code>
             )}
           </DialogTitle>
-          <DialogDescription className="text-center sm:text-start">
+          <DialogDescription className="text-center">
             {mode === "admin" &&
               "Фото, загруженные сотрудником перед завершением заказа."}
             {mode === "user" && "Ваши фото, приложенные к заказу."}
@@ -110,7 +110,7 @@ export const OrderPhotosModal = ({
 
         {/* State — только для админа */}
         {mode === "admin" && state && (
-          <div className="flex flex-wrap justify-center gap-2 text-xs md:justify-start">
+          <div className="flex flex-col flex-wrap items-center justify-center text-center gap-2 text-xs">
             {state.required ? (
               <Badge
                 variant="secondary"

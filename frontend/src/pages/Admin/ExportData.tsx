@@ -339,7 +339,7 @@ export const ExportData = () => {
             {/* store-N.db — БД текущего магазина */}
             <div className="space-y-2">
               <p className="text-sm font-medium text-center sm:text-start">Этот магазин</p>
-              <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
+              <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:flex-wrap">
                 <Button
                   onClick={handleDownloadDatabase}
                   disabled={loadingDb}
@@ -378,7 +378,7 @@ export const ExportData = () => {
             {/* Общие БД */}
             <div className="space-y-2">
               <p className="text-sm font-medium text-center sm:text-start">Общие БД (глобальные)</p>
-              <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
+              <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:flex-wrap">
                 <Button
                   onClick={handleDownloadUsersDb}
                   disabled={loadingUsersDb}
@@ -425,7 +425,7 @@ export const ExportData = () => {
             {/* Полный дамп всех БД в ZIP */}
             <div className="space-y-2">
               <p className="text-sm font-medium text-center sm:text-start">Полный дамп всех БД</p>
-              <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
+              <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:flex-wrap">
                 <Button
                   onClick={handleDownloadAll}
                   disabled={loadingAll}
