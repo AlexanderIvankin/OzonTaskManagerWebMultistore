@@ -233,8 +233,8 @@ export const ExportData = () => {
             <p className="text-sm text-muted-foreground">
               Создаёт консистентные снимки (VACUUM INTO) <b>всех</b> баз данных
               приложения прямо на сервере: <code>users.db</code>,{" "}
-              <code>models.db</code>, <code>notifications.db</code> и все{" "}
-              <code>store-N.db</code> (каждый магазин). Файлы сохраняются в{" "}
+              <code>models.db</code>, <code>notifications.db</code>, <code>chat.db</code>, а так же все{" "}
+              <code>store-N.db</code> и <code>returns-N.db</code> (каждый магазин). Файлы сохраняются в{" "}
               <code>backend/backups/&lt;label&gt;/</code> с датой и временем в
               имени. Ежедневный автобэкап запускается планировщиком в 00:00.
             </p>

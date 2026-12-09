@@ -84,7 +84,7 @@ export const OrderPhotosModal = ({
     <Dialog open={!!orderId} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex flex-wrap items-center justify-center gap-2 text-center sm:justify-start sm:text-start">
+          <DialogTitle className="flex flex-wrap items-center justify-center text-center gap-2">
             <span>
               {" "}
               <span
@@ -110,7 +110,7 @@ export const OrderPhotosModal = ({
 
         {/* State — только для админа */}
         {mode === "admin" && state && (
-          <div className="flex flex-wrap justify-center gap-2 text-xs sm:justify-start">
+          <div className="flex flex-wrap justify-center gap-2 text-xs md:justify-start">
             {state.required ? (
               <Badge
                 variant="secondary"
@@ -203,7 +203,7 @@ export const OrderPhotosModal = ({
           </div>
         )}
 
-        <div className="flex justify-end pt-2">
+        <div className="flex justify-center pt-2">
           <Button variant="outline" onClick={onClose}>
             Закрыть
           </Button>

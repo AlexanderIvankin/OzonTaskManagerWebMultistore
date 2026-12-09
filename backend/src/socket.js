@@ -151,6 +151,11 @@ function initSocket(server) {
     }
 
     // --- Chat-комнаты (ГЛОБАЛЬНЫЕ, сквозные) ---
+
+    // глобальная комната для синхронизации счётчиков оповещений
+    // между всеми вкладками на всех доменах/магазинах. Не зависит от storeId.
+    socket.join(`notifications:user_${socket.userId}`);
+
     // Одна персона с N вкладок на разных поддоменах = N сокетов в одной
     // комнате chat:user_<id> — все N получат событие. Это ок.
     socket.join(`chat:user_${socket.userId}`);
@@ -192,7 +197,7 @@ function initSocket(server) {
     });
 
     socket.on('disconnect', () => {
-//      console.log(`[Socket][${ctx}] Пользователь ${socket.userId} отключился`);
+      //      console.log(`[Socket][${ctx}] Пользователь ${socket.userId} отключился`);
     });
   });
 
@@ -287,6 +292,17 @@ function isChatUserOnline(userId) {
   return Boolean(room && room.size > 0);
 }
 
+/**
+ * Оповестить ВСЕ вкладки пользователя на любых доменах, что счётчик
+ * непрочитанных изменился. Используется после read/delete/clear в /api/notifications.
+ */
+function notifyNotificationsChanged(userId) {
+  if (!io || !userId) return;
+  io.to(`notifications:user_${userId}`).emit('notifications_changed', {
+    createdAt: Date.now(),
+  });
+}
+
 module.exports = {
   initSocket,
   getIO,
@@ -300,4 +316,6 @@ module.exports = {
   notifyChatStaff,
   notifyChatUser,
   isChatUserOnline,
+
+  notifyNotificationsChanged,
 };

@@ -3,7 +3,7 @@ const router = express.Router();
 const { authenticate, authorize, STAFF_ROLES } = require('../middlewares/auth');
 const Notification = require('../models/Notification');
 const NotificationService = require('../services/NotificationService');
-const { notifyUser } = require('../socket');
+const { notifyUser, notifyNotificationsChanged } = require('../socket');
 
 // Аутентификация для всех маршрутов
 router.use(authenticate);
@@ -32,7 +32,7 @@ function resolveBox(req) {
 
 // Сообщаем клиенту, что счётчики изменились (для живого бейджа в сайдбаре)
 function emitCountersChanged(userId) {
-  notifyUser(userId, 'notifications_changed', { createdAt: Date.now() });
+  notifyNotificationsChanged(userId);
 }
 
 // ===========================================================================

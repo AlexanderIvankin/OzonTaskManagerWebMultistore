@@ -742,7 +742,7 @@ export const Users = () => {
                                 ✏️
                               </DialogTrigger>
                               <DialogContent>
-                                <DialogHeader>
+                                <DialogHeader className="text-center">
                                   <DialogTitle>
                                     Редактировать пользователя
                                   </DialogTitle>
@@ -998,7 +998,7 @@ export const Users = () => {
                                         />
                                       </div>
                                     </div>
-                                    <div className="flex justify-end gap-2 pt-4">
+                                    <div className="flex justify-center gap-2 pt-4">
                                       <Button
                                         variant="outline"
                                         onClick={() => setEditingUser(null)}
@@ -1188,7 +1188,7 @@ export const Users = () => {
                             ✏️
                           </DialogTrigger>
                           <DialogContent>
-                            <DialogHeader>
+                            <DialogHeader className="text-center">
                               <DialogTitle>
                                 Редактировать пользователя
                               </DialogTitle>
@@ -1275,7 +1275,7 @@ export const Users = () => {
                                   пользователь станет сотрудником и появится во
                                   вкладке «Сотрудники».
                                 </p>
-                                <div className="flex justify-end gap-2 pt-4">
+                                <div className="flex justify-center gap-2 pt-4">
                                   <Button
                                     variant="outline"
                                     onClick={() => setEditingUser(null)}
@@ -1382,7 +1382,7 @@ export const Users = () => {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Создать аккаунт</DialogTitle>
+            <DialogTitle className="text-center">Создать аккаунт</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <p className="text-xs text-muted-foreground">
@@ -1506,7 +1506,7 @@ export const Users = () => {
             {createErrors._server && (
               <p className="text-sm text-red-500">{createErrors._server}</p>
             )}
-            <div className="flex flex-col-reverse justify-end gap-2 pt-2 sm:flex-row">
+            <div className="flex flex-col-reverse justify-center gap-2 pt-2 sm:flex-row">
               <Button
                 variant="outline"
                 onClick={() => setShowCreate(false)}

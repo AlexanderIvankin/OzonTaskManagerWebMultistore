@@ -13,7 +13,7 @@ interface OrderPhotosUploadProps {
 }
 
 const MAX_FILES = 3;
-const MAX_MB = 10;
+const MAX_MB = 15;
 const ALLOWED_MIMES = ["image/jpeg", "image/png", "image/webp"];
 
 export const OrderPhotosUpload = ({
