@@ -105,6 +105,15 @@ router.post('/warehouses/sync', adminController.syncWarehouses);
 // --- Заказы ---
 router.get('/orders/awaiting', adminController.getAwaitingOrders);
 router.get('/orders/active', adminController.getActiveOrdersAll);
+
+// --- Массовое назначение заказов (in-memory queue, per-admin) ---
+// ВАЖНО: маршруты должны идти ДО /orders/:orderId/* — иначе 'bulk-assign'
+// будет воспринят как :orderId.
+router.post('/orders/bulk-assign', adminController.startBulkAssign);
+router.get('/orders/bulk-assign/active', adminController.getActiveBulkAssign);
+router.post('/orders/bulk-assign/:batchId/retry-failed', adminController.retryBulkAssignFailed);
+router.get('/orders/bulk-assign/:batchId', adminController.getBulkAssignStatus);
+
 router.get('/orders/:orderId/details', adminController.getOrderDetails);
 router.post('/orders/:orderId/assign', adminController.assignOrder);
 router.post('/orders/:orderId/unassign', adminController.unassignOrder);

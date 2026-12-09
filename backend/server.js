@@ -220,6 +220,7 @@ initSocket(server);
     scheduler.startNotificationsCleanup();
     scheduler.startOrderPhotosCleanupChecker();
     scheduler.startModelsMaintenanceChecker();
+    scheduler.startBulkAssignCleanupChecker();
     scheduler.startGuestCleanupChecker();
     scheduler.startChatOrphanCleanup();
     scheduler.startChatAutoClose();

@@ -10,6 +10,7 @@ const EarningsService = require('../services/EarningsService');
 const MaterialsService = require('../services/MaterialsService');
 const BackupService = require('../services/BackupService');
 const ProductStatsService = require('../services/ProductStatsService');
+const BulkAssignService = require('../services/BulkAssignService');
 const ModelService = require('../services/ModelService');
 const AuthService = require('../services/AuthService');
 const NotificationService = require('../services/NotificationService');
@@ -1800,6 +1801,72 @@ exports.deleteModel = async (req, res, next) => {
     res.json({ message: `Модель ${normalized} удалена` });
   } catch (err) {
     console.error('[deleteModel] Ошибка:', err);
+    next(err);
+  }
+};
+
+// ============================================================================
+// --- МАССОВОЕ НАЗНАЧЕНИЕ ЗАКАЗОВ (in-memory queue) ---
+// ============================================================================
+
+exports.startBulkAssign = async (req, res, next) => {
+  try {
+    const { items } = req.body || {};
+    const batch = BulkAssignService.start(req.storeId, req.user.id, items);
+    console.log(
+      `[ADMIN][store ${req.storeId}] ${req.user?.name || req.user?.id} ` +
+      `запустил массовое назначение: ${batch.items.length} заказов (batch ${batch.id})`
+    );
+    res.status(202).json({ batch });
+  } catch (err) {
+    if (err.status === 409 && err.batchId) {
+      const existing = BulkAssignService.get(err.batchId);
+      return res.status(409).json({
+        error: err.message,
+        batchId: err.batchId,
+        batch: existing,
+      });
+    }
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    console.error('[startBulkAssign] Ошибка:', err);
+    next(err);
+  }
+};
+
+exports.getBulkAssignStatus = async (req, res, next) => {
+  try {
+    const batch = BulkAssignService.get(req.params.batchId);
+    if (!batch) {
+      return res.status(404).json({
+        error: 'Batch не найден (возможно, рестарт сервера)',
+        code: 'BATCH_NOT_FOUND',
+      });
+    }
+    res.json({ batch });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getActiveBulkAssign = async (req, res, next) => {
+  try {
+    const batch = BulkAssignService.getActiveForStore(req.storeId);
+    res.json({ batch });   // null → null
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.retryBulkAssignFailed = async (req, res, next) => {
+  try {
+    const batch = BulkAssignService.retryFailed(req.params.batchId);
+    console.log(
+      `[ADMIN][store ${req.storeId}] ${req.user?.name || req.user?.id} ` +
+      `перезапустил упавшие в batch ${batch.id}`
+    );
+    res.json({ batch });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
   }
 };

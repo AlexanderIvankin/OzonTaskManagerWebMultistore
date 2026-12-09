@@ -9,6 +9,7 @@ const OzonService = require('./services/OzonService');
 const EarningsService = require('./services/EarningsService');
 const BackupService = require('./services/BackupService');
 const StorageService = require('./services/StorageService');
+const BulkAssignService = require('./services/BulkAssignService');
 const ModelService = require('./services/ModelService');
 const ModelDownloadTaskService = require('./services/ModelDownloadTaskService');
 const OfferModel = require('./models/OfferModel');
@@ -1210,6 +1211,48 @@ function stopModelsMaintenanceChecker() {
 }
 
 // ============================================================================
+//  10.6. ОЧИСТКА IN-MEMORY ОЧЕРЕДИ МАССОВОГО НАЗНАЧЕНИЯ (глобально, каждые 15 мин)
+// ============================================================================
+// BulkAssignService хранит завершённые batch'и в памяти (TTL = 1 час).
+// Чистим раз в 15 минут — освобождаем память, не блокируя процесс.
+// Running-batch'и cleanup НЕ трогает: если цикл реально завис, лучше
+// разобраться руками, чем молча убивать состояние.
+let bulkAssignCleanupInterval = null;
+let isBulkAssignCleanupRunning = false;
+
+function startBulkAssignCleanupChecker() {
+  if (bulkAssignCleanupInterval) clearInterval(bulkAssignCleanupInterval);
+  isBulkAssignCleanupRunning = false;
+
+  bulkAssignCleanupInterval = setInterval(() => {
+    if (isBulkAssignCleanupRunning) return;
+    isBulkAssignCleanupRunning = true;
+    try {
+      const result = BulkAssignService.cleanup();
+      if (result.removed) {
+        console.log(
+          `[SCHEDULER] BulkAssign cleanup: удалено ${result.removed} batch(es)`
+        );
+      }
+    } catch (err) {
+      console.error('[SCHEDULER] Ошибка очистки BulkAssign:', err.message);
+    } finally {
+      isBulkAssignCleanupRunning = false;
+    }
+  }, 15 * 60 * 1000);
+
+  console.log('[SCHEDULER] Очистка BulkAssign запланирована каждые 15 минут');
+}
+
+function stopBulkAssignCleanupChecker() {
+  if (bulkAssignCleanupInterval) {
+    clearInterval(bulkAssignCleanupInterval);
+    bulkAssignCleanupInterval = null;
+  }
+  isBulkAssignCleanupRunning = false;
+}
+
+// ============================================================================
 //  11. ОЧИСТКА НЕПОДТВЕРЖДЁННЫХ АККАУНТОВ (глобально, ежечасно)
 // ============================================================================
 let guestCleanupInterval = null;
@@ -1430,6 +1473,7 @@ function stopAll() {
   try { stopOrderStatusSyncChecker(); } catch { /* ignore */ }
   try { stopOrderPhotosCleanupChecker(); } catch { /* ignore */ }
   try { stopModelsMaintenanceChecker(); } catch { /* ignore */ }
+  try { stopBulkAssignCleanupChecker(); } catch { /* ignore */ }
   try { stopGuestCleanupChecker(); } catch { /* ignore */ }
   try { stopChatOrphanCleanup(); } catch { /* ignore */ }
   try { stopChatAutoClose(); } catch { /* ignore */ }
@@ -1483,6 +1527,9 @@ module.exports = {
 
   startModelsMaintenanceChecker,
   stopModelsMaintenanceChecker,
+
+  startBulkAssignCleanupChecker,
+  stopBulkAssignCleanupChecker,
 
   startGuestCleanupChecker,
   stopGuestCleanupChecker,

@@ -87,6 +87,29 @@ export interface OrderPhotosResponse {
   state: OrderPhotoState | null;
 }
 
+export type BulkAssignItemStatus =
+  | "queued"
+  | "processing"
+  | "success"
+  | "error";
+
+export interface BulkAssignItem {
+  orderId: string;
+  userId: number;
+  userName: string | null;
+  status: BulkAssignItemStatus;
+  error: string | null;
+}
+
+export interface BulkAssignBatch {
+  id: string;
+  storeId: string;
+  adminId: number;
+  createdAt: number;
+  status: "running" | "done";
+  items: BulkAssignItem[];
+}
+
 export interface OfferModelRow {
   offer_id: string;
   s3_key: string;
@@ -401,6 +424,35 @@ export const adminApi = {
           ...(params?.offerId ? { offerId: params.offerId } : {}),
         },
       })
+      .then((res) => res.data),
+
+  // === Массовое назначение заказов (in-memory queue) ===
+  startBulkAssign: (
+    items: Array<{ orderId: string; userId: number; userName?: string }>,
+  ) =>
+    api
+      .post<{ batch: BulkAssignBatch }>("/admin/orders/bulk-assign", { items })
+      .then((res) => res.data),
+
+  getBulkAssignStatus: (batchId: string) =>
+    api
+      .get<{
+        batch: BulkAssignBatch;
+      }>(`/admin/orders/bulk-assign/${encodeURIComponent(batchId)}`)
+      .then((res) => res.data),
+
+  getActiveBulkAssign: () =>
+    api
+      .get<{
+        batch: BulkAssignBatch | null;
+      }>("/admin/orders/bulk-assign/active")
+      .then((res) => res.data),
+
+  retryBulkAssignFailed: (batchId: string) =>
+    api
+      .post<{
+        batch: BulkAssignBatch;
+      }>(`/admin/orders/bulk-assign/${encodeURIComponent(batchId)}/retry-failed`)
       .then((res) => res.data),
 
   // Сброс ВСЕХ активных назначений (аналог /clear_assignments)

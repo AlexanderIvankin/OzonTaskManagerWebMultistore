@@ -3,6 +3,10 @@ import { useSelector } from "react-redux";
 import { RootState } from "../../store";
 import { adminApi, Warehouse } from "../../api/admin";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { BulkAssignProgressModal } from "../../components/BulkAssignProgressModal";
+import { ProductImages } from "../../components/ProductImages";
+import { ProductStatsBlock } from "../../components/ProductStatsBlock";
+import { OrderTotalAmount } from "../../components/OrderTotalAmount";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -15,9 +19,6 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { ProductImages } from "../../components/ProductImages";
-import { ProductStatsBlock } from "../../components/ProductStatsBlock";
-import { OrderTotalAmount } from "../../components/OrderTotalAmount";
 import type { ProductPrice, ProductStats } from "../../api/orders";
 
 interface AwaitingOrder {
@@ -203,6 +204,13 @@ export const OrdersManagement = () => {
   // не тратил время на заведомо мёртвые заказы. Выключить — посмотреть.
   const [hideBlacklisted, setHideBlacklisted] = useState(true);
 
+  // === Массовое назначение (in-memory queue на бэке) ===
+  const STORAGE_KEY = "bulk_assign_batch_id";
+  const [bulkBatchId, setBulkBatchId] = useState<string | null>(() =>
+    localStorage.getItem(STORAGE_KEY),
+  );
+  const [bulkStarting, setBulkStarting] = useState(false);
+
   const loadOrders = async (warehouseId?: string) => {
     setLoading(true);
     try {
@@ -247,6 +255,11 @@ export const OrdersManagement = () => {
   const visibleOrders = hideBlacklisted
     ? orders.filter((o) => !o.clientBlacklisted)
     : orders;
+
+  const assignableOrders = visibleOrders.filter(
+    (o) => selectedEmployee[o.posting_number] && !assigning[o.posting_number],
+  );
+  const assignableCount = assignableOrders.length;
 
   const [selectedEmployee, setSelectedEmployee] = useState<{
     [key: string]: string | null;
@@ -310,6 +323,39 @@ export const OrdersManagement = () => {
     loadOrders();
     loadEmployees();
     loadWarehouses();
+
+    (async () => {
+      try {
+        // 1. Идёт batch в магазине (мой или другого админа) — открываем модалку
+        const { batch } = await adminApi.getActiveBulkAssign();
+        if (batch) {
+          localStorage.setItem(STORAGE_KEY, batch.id);
+          setBulkBatchId(batch.id);
+          return;
+        }
+        // 2. Нет running. Может, localStorage помнит недавно завершённый batch
+        //    (пользователь не нажал «Закрыть» до перезагрузки страницы).
+        const staleId = localStorage.getItem(STORAGE_KEY);
+        if (staleId) {
+          try {
+            await adminApi.getBulkAssignStatus(staleId);
+            // Нашли (статус done) — показываем результаты
+            setBulkBatchId(staleId);
+          } catch (err: any) {
+            localStorage.removeItem(STORAGE_KEY);
+            if (err?.response?.status === 404) {
+              toast.error(
+                "Процесс назначения был прерван (возможно, рестарт сервера). " +
+                  "Назначенные заказы уже в работе.",
+              );
+            }
+          }
+        }
+      } catch {
+        // /active может временно упасть — не критично
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleAssign = async (orderId: string, employeeId: string) => {
@@ -329,8 +375,58 @@ export const OrdersManagement = () => {
     }
   };
 
+  const handleBulkAssign = async () => {
+    if (bulkStarting) return;
+    const items = assignableOrders.map((o) => ({
+      orderId: o.posting_number,
+      userId: parseInt(selectedEmployee[o.posting_number]!, 10),
+      userName:
+        visibleEmployees.find(
+          (e) => String(e.id) === selectedEmployee[o.posting_number],
+        )?.name || undefined,
+    }));
+    if (!items.length) return;
+
+    setBulkStarting(true);
+    try {
+      const { batch } = await adminApi.startBulkAssign(items);
+      localStorage.setItem(STORAGE_KEY, batch.id);
+      setBulkBatchId(batch.id);
+    } catch (err: any) {
+      // 409: у этого админа уже идёт batch — открываем существующий
+      if (err?.response?.status === 409 && err.response.data?.batchId) {
+        const id = err.response.data.batchId as string;
+        localStorage.setItem(STORAGE_KEY, id);
+        setBulkBatchId(id);
+        toast.info(
+          "В магазине уже идёт процесс назначения заказов — открываем его",
+        );
+      } else {
+        toast.error(
+          err?.response?.data?.error ||
+            err?.message ||
+            "Не удалось запустить массовое назначение",
+        );
+      }
+    } finally {
+      setBulkStarting(false);
+    }
+  };
+
+  const handleBulkModalClose = () => {
+    localStorage.removeItem(STORAGE_KEY);
+    setBulkBatchId(null);
+  };
+
+  const handleBulkCompleted = () => {
+    // Свежий список заказов — назначенные должны исчезнуть из очереди
+    loadOrders();
+  };
+
   return (
-    <div className="space-y-6">
+    <div
+      className={`space-y-6 ${assignableCount > 0 && !bulkBatchId ? "pb-24" : ""}`}
+    >
       <div className="flex flex-col items-center justify-center gap-3 text-center xl:flex-row xl:justify-between">
         <h1 className="text-2xl font-bold text-center">
           ⏳ Очередь заказов (awaiting_packaging)
@@ -677,6 +773,36 @@ export const OrdersManagement = () => {
           })}
         </div>
       )}
+
+      {/* Sticky-панель: Назначить все */}
+      {assignableCount > 0 && !bulkBatchId && (
+        <div className="fixed bottom-0 left-0 right-0 z-40 bg-card border-t shadow-lg">
+          <div className="container mx-auto max-w-5xl px-3 py-3 flex flex-col sm:flex-row items-center justify-between gap-2">
+            <div className="text-sm text-center sm:text-start">
+              Готово к назначению:{" "}
+              <b className="text-blue-600">{assignableCount}</b> заказ
+              {assignableCount === 1 ? "" : assignableCount < 5 ? "а" : "ов"}
+            </div>
+            <Button
+              size="lg"
+              onClick={handleBulkAssign}
+              disabled={bulkStarting}
+              className="w-full sm:w-auto"
+            >
+              {bulkStarting
+                ? "⏳ Запуск..."
+                : `🚀 Назначить выбранных (${assignableCount})`}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Модалка прогресса */}
+      <BulkAssignProgressModal
+        batchId={bulkBatchId}
+        onClose={handleBulkModalClose}
+        onCompleted={handleBulkCompleted}
+      />
     </div>
   );
 };
