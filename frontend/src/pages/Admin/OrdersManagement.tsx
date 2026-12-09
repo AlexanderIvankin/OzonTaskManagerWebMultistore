@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import type { ProductPrice, ProductStats } from "../../api/orders";
 
@@ -256,16 +257,18 @@ export const OrdersManagement = () => {
     ? orders.filter((o) => !o.clientBlacklisted)
     : orders;
 
-  const assignableOrders = visibleOrders.filter(
-    (o) => selectedEmployee[o.posting_number] && !assigning[o.posting_number],
-  );
-  const assignableCount = assignableOrders.length;
-
+  // ВАЖНО: selectedEmployee/listMode объявлены ВЫШЕ, чем assignableOrders,
+  // который их использует. useState в JS — обычные const, TDZ ловит порядок.
   const [selectedEmployee, setSelectedEmployee] = useState<{
     [key: string]: string | null;
   }>({});
   // Какой список сотрудников показывать: приоритетные по складу или все
   const [listMode, setListMode] = useState<{ [key: string]: ListMode }>({});
+
+  const assignableOrders = visibleOrders.filter(
+    (o) => selectedEmployee[o.posting_number] && !assigning[o.posting_number],
+  );
+  const assignableCount = assignableOrders.length;
 
   const loadEmployees = async () => {
     try {
@@ -693,59 +696,84 @@ export const OrdersManagement = () => {
                         </div>
                       </div>
                       <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:gap-5">
-                        <Select
-                          value={selectedEmployee[order.posting_number] || ""}
-                          onValueChange={(val) =>
-                            setSelectedEmployee((prev) => ({
-                              ...prev,
-                              [order.posting_number]: val,
-                            }))
-                          }
-                        >
-                          <SelectTrigger className="w-full h-auto! min-h-10 text-base max-lg:py-1.5 max-lg:text-sm [&>span]:flex-1 [&>span]:min-w-0">
-                            <SelectValue
-                              className="text-base text-center justify-center font-medium"
-                              placeholder="Выберите сотрудника"
-                            >
-                              {(val) => {
-                                if (!val) return "Выберите сотрудника";
-                                // Ищем по видимым сотрудникам, чтобы выбранное
-                                // значение отображалось и после смены списка
-                                const emp = visibleEmployees.find(
-                                  (e) => String(e.id) === String(val),
-                                );
-                                return emp
-                                  ? renderEmployeeLabel(emp, order)
-                                  : String(val);
-                              }}
-                            </SelectValue>
-                          </SelectTrigger>
-                          <SelectContent
-                            align="start"
-                            alignItemWithTrigger={false}
-                            sideOffset={4}
-                            className="
-    w-(--anchor-width) min-w-0 max-w-[calc(100vw-2rem)]
-    [mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%_-_8px),transparent)]
-  "
+                        {/* Select + кнопка очистки — рядом */}
+                        <div className="flex flex-1 items-center gap-2 min-w-0">
+                          <Select
+                            value={selectedEmployee[order.posting_number] || ""}
+                            onValueChange={(val) =>
+                              setSelectedEmployee((prev) => ({
+                                ...prev,
+                                [order.posting_number]: val,
+                              }))
+                            }
                           >
-                            {list.length === 0 ? (
-                              <div className="px-2 py-3 text-sm text-muted-foreground">
-                                {mode === "priority"
-                                  ? warehouseId
-                                    ? "Нет сотрудников с приоритетом на этом складе — переключитесь на «Все»"
-                                    : "Склад заказа не указан — выберите список «Все»"
-                                  : "Нет доступных сотрудников"}
-                              </div>
-                            ) : (
-                              list.map((emp) => (
-                                <SelectItem key={emp.id} value={String(emp.id)}>
-                                  {renderEmployeeLabel(emp, order)}
-                                </SelectItem>
-                              ))
-                            )}
-                          </SelectContent>
-                        </Select>
+                            <SelectTrigger className="w-full h-auto! min-h-10 text-base max-lg:py-1.5 max-lg:text-sm [&>span]:flex-1 [&>span]:min-w-0">
+                              <SelectValue
+                                className="text-base text-center justify-center font-medium"
+                                placeholder="Выберите сотрудника"
+                              >
+                                {(val) => {
+                                  if (!val) return "Выберите сотрудника";
+                                  const emp = visibleEmployees.find(
+                                    (e) => String(e.id) === String(val),
+                                  );
+                                  return emp
+                                    ? renderEmployeeLabel(emp, order)
+                                    : String(val);
+                                }}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent
+                              align="start"
+                              alignItemWithTrigger={false}
+                              sideOffset={4}
+                              className="
+          w-(--anchor-width) min-w-0 max-w-[calc(100vw-2rem)]
+          [mask-image:linear-gradient(to_bottom,transparent,black_8px,black_calc(100%_-_8px),transparent)]
+        "
+                            >
+                              {list.length === 0 ? (
+                                <div className="px-2 py-3 text-sm text-muted-foreground">
+                                  {mode === "priority"
+                                    ? warehouseId
+                                      ? "Нет сотрудников с приоритетом на этом складе — переключитесь на «Все»"
+                                      : "Склад заказа не указан — выберите список «Все»"
+                                    : "Нет доступных сотрудников"}
+                                </div>
+                              ) : (
+                                list.map((emp) => (
+                                  <SelectItem
+                                    key={emp.id}
+                                    value={String(emp.id)}
+                                  >
+                                    {renderEmployeeLabel(emp, order)}
+                                  </SelectItem>
+                                ))
+                              )}
+                            </SelectContent>
+                          </Select>
+
+                          {/* Кнопка очистки — появляется только когда сотрудник выбран */}
+                          {selectedEmployee[order.posting_number] && (
+                            <Button
+                              variant="outline"
+                              size="icon"
+                              className="shrink-0 h-10 w-10"
+                              onClick={() => {
+                                setSelectedEmployee((prev) => {
+                                  const next = { ...prev };
+                                  delete next[order.posting_number];
+                                  return next;
+                                });
+                              }}
+                              title="Очистить выбор"
+                              aria-label="Очистить выбор сотрудника"
+                            >
+                              ✕
+                            </Button>
+                          )}
+                        </div>
+
                         <Button
                           size="lg"
                           className="h-10 px-5 text-base w-full sm:w-auto"
@@ -774,26 +802,41 @@ export const OrdersManagement = () => {
         </div>
       )}
 
-      {/* Sticky-панель: Назначить все */}
+      {/* Плавающая кнопка массового назначения (pill-стиль, по центру main-области) */}
       {assignableCount > 0 && !bulkBatchId && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 bg-card border-t shadow-lg">
-          <div className="container mx-auto max-w-5xl px-3 py-3 flex flex-col sm:flex-row items-center justify-between gap-2">
-            <div className="text-sm text-center sm:text-start">
-              Готово к назначению:{" "}
-              <b className="text-blue-600">{assignableCount}</b> заказ
-              {assignableCount === 1 ? "" : assignableCount < 5 ? "а" : "ов"}
-            </div>
-            <Button
-              size="lg"
-              onClick={handleBulkAssign}
-              disabled={bulkStarting}
-              className="w-full sm:w-auto"
-            >
-              {bulkStarting
-                ? "⏳ Запуск..."
-                : `🚀 Назначить выбранных (${assignableCount})`}
-            </Button>
-          </div>
+        <div
+          className="fixed bottom-6 left-14 md:left-64 right-0 z-40 flex justify-center pointer-events-none px-4"
+          aria-live="polite"
+        >
+          <Button
+            size="lg"
+            onClick={handleBulkAssign}
+            disabled={bulkStarting}
+            className={cn(
+              "pointer-events-auto rounded-full h-12 sm:h-14 px-5 sm:px-7",
+              "text-sm sm:text-base font-semibold",
+              "bg-blue-600 hover:bg-blue-700 text-white",
+              "border border-blue-700/30",
+              "shadow-2xl shadow-blue-600/30 hover:shadow-blue-600/50",
+              "transition-all active:scale-[0.98]",
+            )}
+          >
+            {bulkStarting ? (
+              <>
+                <span className="animate-pulse mr-1">⏳</span>
+                <span className="hidden sm:inline">Запуск...</span>
+              </>
+            ) : (
+              <>
+                <span className="sm:hidden">
+                  🚀 Назначить ({assignableCount})
+                </span>
+                <span className="hidden sm:inline">
+                  🚀 Назначить выбранных ({assignableCount})
+                </span>
+              </>
+            )}
+          </Button>
         </div>
       )}
 

@@ -17,6 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 const POLL_INTERVAL_MS = 1500;
@@ -138,7 +139,11 @@ export const BulkAssignProgressModal = ({
 
   const handleOpenChange = (open: boolean) => {
     if (!open) {
-      if (isRunning) return; // блокируем закрытие
+      // Блокируем закрытие, пока процесс не завершён:
+      //   batch = null → данные ещё не пришли (первый poll не отработал);
+      //   status = "running" → процесс идёт.
+      // Только когда status = "done" — разрешаем onClose().
+      if (!batch || batch.status === "running") return;
       onClose();
     }
   };
@@ -155,9 +160,19 @@ export const BulkAssignProgressModal = ({
 
   return (
     <Dialog open={!!batchId} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex flex-wrap items-center gap-2">
+      <DialogContent
+        className={cn(
+          // sm:max-w-5xl перебивает дефолтный sm:max-w-lg из shadcn DialogContent
+          "sm:max-w-5xl w-full max-h-[90vh] overflow-y-auto",
+          // Пока процесс не завершён — прячем встроенный X shadcn.
+          // X → onOpenChange(false) → handleOpenChange. Но пока batch=null,
+          // handleOpenChange пропускает закрытие — X был бы кликабелен
+          // в первые миллисекунды. Скрываем — defense-in-depth.
+          !isDone && "[&>button.absolute]:hidden",
+        )}
+      >
+        <DialogHeader className="justify-center text-center items-center">
+          <DialogTitle className="flex flex-wrap items-center justify-center text-center gap-2">
             🚀 Массовое назначение заказов
             {batch && (
               <span className="text-sm font-normal text-muted-foreground">
@@ -165,7 +180,7 @@ export const BulkAssignProgressModal = ({
               </span>
             )}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="flex items-center justify-center text-center">
             {isRunning &&
               "Процесс идёт. Заказы назначаются последовательно — это может занять несколько минут."}
             {isDone && `Завершено: ✅ ${successCount}, ❌ ${failedCount}`}
@@ -176,7 +191,7 @@ export const BulkAssignProgressModal = ({
         {batch && (
           <>
             {/* Прогресс-бар */}
-            <div className="w-full bg-muted rounded-full h-2 overflow-hidden">
+            <div className="text-center w-full bg-muted rounded-full h-2 overflow-hidden">
               <div
                 className="h-full bg-primary transition-all"
                 style={{ width: `${percent}%` }}
@@ -187,9 +202,13 @@ export const BulkAssignProgressModal = ({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Заказ</TableHead>
-                  <TableHead>Сотрудник</TableHead>
-                  <TableHead className="text-center">Статус</TableHead>
+                  <TableHead className="text-center w-[30%]">Заказ</TableHead>
+                  <TableHead className="text-center w-[25%]">
+                    Сотрудник
+                  </TableHead>
+                  <TableHead className="text-center w-[45%] text-center">
+                    Статус
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -197,10 +216,10 @@ export const BulkAssignProgressModal = ({
                   const meta = statusMeta(it.status);
                   return (
                     <TableRow key={`${it.orderId}-${idx}`}>
-                      <TableCell className="font-mono text-xs">
+                      <TableCell className="text-center font-mono text-xs break-all">
                         <code>{it.orderId}</code>
                       </TableCell>
-                      <TableCell className="text-sm">
+                      <TableCell className="text-center text-sm break-words">
                         {it.userName || `ID ${it.userId}`}
                       </TableCell>
                       <TableCell className="text-center">
@@ -208,7 +227,7 @@ export const BulkAssignProgressModal = ({
                           {meta.icon} {meta.label}
                         </Badge>
                         {it.status === "error" && it.error && (
-                          <div className="text-xs text-destructive mt-1 max-w-xs mx-auto break-words">
+                          <div className="text-xs text-destructive mt-1 max-w-md mx-auto break-words">
                             {it.error}
                           </div>
                         )}
@@ -220,7 +239,7 @@ export const BulkAssignProgressModal = ({
             </Table>
 
             {/* Кнопки */}
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse justify-center items-center gap-2 pt-2 sm:flex-row">
               {isDone && failedCount > 0 && (
                 <Button
                   variant="outline"
