@@ -53,6 +53,17 @@ async function createReturnsSchema(db) {
   await db.exec('CREATE INDEX IF NOT EXISTS idx_returns_resolution ON returns(resolution_status)');
   await db.exec('CREATE INDEX IF NOT EXISTS idx_returns_return_date ON returns(return_date)');
 
+  // Служебная таблица для persisted-состояния планировщика.
+  // Используется для throttle тяжёлых per-store задач (например, чтобы
+  // sync отчёта возвратов не запускался при каждом рестарте сервера).
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS sync_state (
+      key        TEXT PRIMARY KEY,
+      value      TEXT,
+      updated_at INTEGER NOT NULL
+    )
+  `);
+
   // Мягкая миграция на случай, если у кого-то осталась старая БД
   const cols = await db.all('PRAGMA table_info(returns)');
   if (!cols.some((c) => c.name === 'cargo_box_id')) {

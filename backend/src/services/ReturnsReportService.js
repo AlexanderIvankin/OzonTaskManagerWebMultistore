@@ -340,6 +340,18 @@ class ReturnsReportService {
       durationMs: Date.now() - startedAt,
     };
 
+    // Persisted-отметка успешного sync. Нужна планировщику:
+    // при рестарте сервера проверяет, не пора ли снова (throttle).
+    // Fail-safe: если запись упадёт — просто warn, sync уже прошёл.
+    try {
+      await this.setLastSyncAt(storeId, Date.now());
+    } catch (stateErr) {
+      console.warn(
+        `[ReturnsReport][store ${storeId}] setLastSyncAt:`,
+        stateErr.message
+      );
+    }
+
     console.log(`[ReturnsReport][store ${storeId}] OK: ${JSON.stringify(summary)}`);
     return summary;
   }
@@ -347,6 +359,29 @@ class ReturnsReportService {
   static async syncAuto(storeId) {
     const { dateFrom, dateTo } = this.computeRange();
     return this.syncRange(storeId, { dateFrom, dateTo });
+  }
+
+  /** Когда этот магазин последний раз успешно синхронизировал отчёт. */
+  static async getLastSyncAt(storeId) {
+    const db = getReturnsDB(storeId);
+    const row = await db.get(
+      "SELECT value FROM sync_state WHERE key = 'returns_report_last_sync_at'"
+    );
+    return row ? parseInt(row.value, 10) || null : null;
+  }
+
+  /** Отметить успешный sync (timestamp в мс). Идемпотентно. */
+  static async setLastSyncAt(storeId, timestamp = Date.now()) {
+    const db = getReturnsDB(storeId);
+    await db.run(
+      `INSERT INTO sync_state (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`,
+      'returns_report_last_sync_at',
+      String(timestamp),
+      timestamp
+    );
   }
 }
 

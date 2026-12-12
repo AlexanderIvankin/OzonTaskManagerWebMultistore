@@ -199,6 +199,12 @@ module.exports = {
     // Интервал между прогонами (минуты)
     syncIntervalMin: int('RETURNS_REPORT_SYNC_INTERVAL_MIN', 60),
 
+    // Daily target-hour: раз в сутки синхронизация в это локальное время
+    // (TIMEZONE). Полезно для interval >= 24h — чтобы sync случался ночью,
+    // а не при рестарте сервера.
+    syncTargetHour: int('RETURNS_REPORT_SYNC_TARGET_HOUR', 5),
+    syncTargetMinute: int('RETURNS_REPORT_SYNC_TARGET_MINUTE', 0),
+
     // delivery_schema для отчёта постингов (массив: ['fbs'] / ['fbs','fbo'])
     deliverySchema: str('RETURNS_REPORT_DELIVERY_SCHEMA', 'fbs')
       .split(',').map((s) => s.trim()).filter(Boolean),

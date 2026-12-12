@@ -376,19 +376,100 @@ let returnsReportSyncRunner = null;
 
 function startReturnsReportSyncChecker() {
   const rawMin = config.returnsReport.syncIntervalMin;
+  // Cap: 15 мин (min) .. 24h (max). Длиннее — не имеет смысла, daily target
+  // всё равно сработает раз в сутки.
   const intervalMinutes = Math.max(15, Math.min(rawMin || 60, 24 * 60));
+  const intervalMs = intervalMinutes * 60 * 1000;
+
+  const targetHour = Math.max(0, Math.min(
+    typeof config.returnsReport.syncTargetHour === 'number'
+      ? config.returnsReport.syncTargetHour
+      : envInt('RETURNS_REPORT_SYNC_TARGET_HOUR', 5, 0, 23),
+    23
+  ));
+  const targetMinute = Math.max(0, Math.min(
+    typeof config.returnsReport.syncTargetMinute === 'number'
+      ? config.returnsReport.syncTargetMinute
+      : envInt('RETURNS_REPORT_SYNC_TARGET_MINUTE', 0, 0, 59),
+    59
+  ));
+
+  // Внутренний тик — 15 мин. Дёшево: 1 SELECT из sync_state.
+  const CHECK_INTERVAL_MS = 15 * 60 * 1000;
+
+  // Сегодняшний target-hour в мс (в TIMEZONE проекта).
+  const computeTodayTargetMs = () => {
+    const local = getLocalDate();
+    return new Date(
+      local.getFullYear(), local.getMonth(), local.getDate(),
+      targetHour, targetMinute, 0, 0
+    ).getTime();
+  };
+
+  /**
+   * Решение: пора ли делать sync?
+   *   • first_run        — никогда не было (или БД новая)
+   *   • interval_elapsed — прошло >= intervalMinutes
+   *   • daily_target     — прошли target_hour сегодня, и последний sync
+   *                        был ДО сегодняшнего target_hour
+   * Возвращает { yes, reason }.
+   */
+  const shouldSyncNow = (lastSyncAtMs) => {
+    const now = Date.now();
+
+    if (!lastSyncAtMs) {
+      return { yes: true, reason: 'first_run' };
+    }
+
+    if (now - lastSyncAtMs >= intervalMs) {
+      return { yes: true, reason: 'interval_elapsed' };
+    }
+
+    const local = getLocalDate();
+    const nowHourMin = local.getHours() * 60 + local.getMinutes();
+    const targetHourMin = targetHour * 60 + targetMinute;
+
+    if (nowHourMin >= targetHourMin) {
+      const todayTargetMs = computeTodayTargetMs();
+      if (lastSyncAtMs < todayTargetMs) {
+        // Safety: не спамить, если только что был sync (например,
+        // ручной из админки за 5 минут до target_hour).
+        if (now - lastSyncAtMs < CHECK_INTERVAL_MS) {
+          return { yes: false, reason: 'daily_target_too_soon' };
+        }
+        return { yes: true, reason: 'daily_target' };
+      }
+    }
+
+    return { yes: false, reason: 'not_yet' };
+  };
+
   if (returnsReportSyncRunner) returnsReportSyncRunner.stop();
 
   returnsReportSyncRunner = createPerStoreIntervalRunner({
     name: 'returnsReportSync',
-    intervalMs: intervalMinutes * 60 * 1000,
+    intervalMs: CHECK_INTERVAL_MS,
     run: async (storeId) => {
-      if (isReturnsReportBlocked(storeId)) {
-        console.log(`[SCHEDULER][returnsReportSync] store ${storeId} пропущен (403 ранее)`);
-        return;
+      if (isReturnsReportBlocked(storeId)) return;
+
+      let lastSyncAt = null;
+      try {
+        lastSyncAt = await ReturnsReportService.getLastSyncAt(storeId);
+      } catch (err) {
+        // Fail-open: если не смогли прочитать persisted-состояние —
+        // пробуем sync (лучше один лишний, чем пропустить).
+        console.warn(
+          `[SCHEDULER][returnsReportSync] store ${storeId}: ` +
+          `getLastSyncAt failed (${err.message}), пробую sync`
+        );
       }
+
+      const decision = shouldSyncNow(lastSyncAt);
+      if (!decision.yes) return;
+
       try {
         await ReturnsReportService.syncAuto(storeId);
+        // syncAuto → syncRange → setLastSyncAt внутри syncRange
       } catch (err) {
         // 429 — Ozon rate limit. Это не «ошибка сервера», а нормальный
         // отклик API. Просто пропускаем текущий тик — следующий через час.
@@ -416,30 +497,65 @@ function startReturnsReportSyncChecker() {
 
   returnsReportSyncRunner.start();
 
-  // Первичная синхронизация — через 10 сек после старта
+  // Быстрый initial-тик через 30 сек — только если shouldSyncNow == true.
+  // Именно здесь раньше при рестарте безусловно запускался тяжёлый sync;
+  // теперь он «просыпается» только если реально пора.
   setTimeout(async () => {
     for (const storeId of stores.getStoreIds()) {
+      if (isReturnsReportBlocked(storeId)) continue;
+
+      let lastSyncAt = null;
+      try {
+        lastSyncAt = await ReturnsReportService.getLastSyncAt(storeId);
+      } catch { /* fail-open */ }
+
+      const decision = shouldSyncNow(lastSyncAt);
+
+      if (!decision.yes) {
+        const minsAgo = lastSyncAt
+          ? Math.round((Date.now() - lastSyncAt) / 60000)
+          : null;
+        console.log(
+          `[SCHEDULER][returnsReportSync] initial store ${storeId}: ` +
+          `пропуск (${decision.reason}` +
+          `${minsAgo != null ? `, последний sync ${minsAgo} мин назад` : ''})`
+        );
+        continue;
+      }
+
+      console.log(
+        `[SCHEDULER][returnsReportSync] initial store ${storeId}: ` +
+        `sync (${decision.reason})`
+      );
+
       try {
         await ReturnsReportService.syncAuto(storeId);
       } catch (err) {
         if (err?.response?.status === 429) {
-          console.warn(`[SCHEDULER][returnsReportSync] initial store ${storeId}: 429, пропускаю`);
+          console.warn(
+            `[SCHEDULER][returnsReportSync] initial store ${storeId}: 429`
+          );
           continue;
         }
         if (err?.code === 'OZON_PERMISSION_DENIED') {
           blockReturnsReportStore(storeId, err.message);
           continue;
         }
-        console.error(`[SCHEDULER][returnsReportSync] initial store ${storeId} упал:`, err.message);
+        console.error(
+          `[SCHEDULER][returnsReportSync] initial store ${storeId} упал:`,
+          err.message
+        );
         NotificationService.logServerError(
-          'scheduler.returnsReportSync.initial', err, { storeId }, 'warn'
+          'scheduler.returnsReportSync.initial',
+          err, { storeId }, 'warn'
         );
       }
     }
-  }, 10000).unref?.();
+  }, 30000).unref?.();
 
   console.log(
-    `[SCHEDULER] Синхронизация отчёта возвратов запущена (per-store, каждые ${intervalMinutes} мин.)`
+    `[SCHEDULER] Синхронизация отчёта возвратов: ` +
+    `интервал ${intervalMinutes} мин, daily target ${targetHour}:${String(targetMinute).padStart(2, '0')}`
   );
 }
 
