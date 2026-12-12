@@ -8,6 +8,8 @@ ServerFiles/
 backend/outputs/
 
 backend/models-cache/
+backend/labels-cache/
+backend/images-cache/
 
 backend/logs/
 

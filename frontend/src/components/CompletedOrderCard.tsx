@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
 import {
   Card,
   CardContent,
@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { ordersApi, CompletedOrder, readApiErrorPayload } from "../api/orders";
 import { toast } from "sonner";
-import { isSocketConnected, onNotificationNew } from "../lib/socket";
+import { isSocketConnected } from "../lib/socket";
 import { OrderProductsList } from "./OrderProductsList";
 
 const RETRY_DELAY_MS = 30000;
@@ -96,30 +96,6 @@ export const CompletedOrderCard = ({ order }: CompletedOrderCardProps) => {
       setDownloading(false);
     }
   }, [order.orderId, downloading, labelPending, retryCount]);
-
-  // Реагируем на сокет-уведомление label_ready — автоскачиваем этикетку
-  // без перезагрузки страницы.
-  useEffect(() => {
-    const off = onNotificationNew((n) => {
-      if (n.type !== "label_ready") return;
-      const notifiedOrderId = String(
-        (n as { payload?: { orderId?: string }; orderId?: string })?.payload
-          ?.orderId ||
-          (n as { orderId?: string }).orderId ||
-          "",
-      );
-      if (notifiedOrderId !== order.orderId) return;
-      if (isDownloaded || downloading || labelPending) return;
-      handleDownloadLabel();
-    });
-    return () => off();
-  }, [
-    order.orderId,
-    isDownloaded,
-    downloading,
-    labelPending,
-    handleDownloadLabel,
-  ]);
 
   return (
     <Card>

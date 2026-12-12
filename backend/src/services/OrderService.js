@@ -16,6 +16,8 @@ const {
 const EarningsService = require('./EarningsService');
 const ModelService = require('./ModelService');
 const StoredReturnsService = require('./StoredReturnsService');
+const LabelCacheService = require('./LabelCacheService');
+const ImageCacheService = require('./ImageCacheService');
 const OrderPhotoService = require('./OrderPhotoService');
 const { mergeLabelBuffersIfNeeded } = require('../utils');
 
@@ -932,6 +934,21 @@ class OrderService {
       throw new Error('Заказ не найден или не завершён');
     }
 
+    // === FAST-PATH: кэш ===
+    // Если PDF уже кэширован (после tryFetchLabelWithNotification или прошлого
+    // ручного скачивания) — отдаём мгновенно, Ozon не дёргаем.
+    // Это работает даже если заказ уже ушёл из awaiting_deliver — пользователь
+    // просто перекачивает ранее полученную этикетку.
+    const cached = LabelCacheService.get(storeId, orderId);
+    if (cached) {
+      console.log(
+        `[getLabel][store ${storeId}] ${orderId}: served from cache (${(cached.length / 1024).toFixed(0)} КБ)`
+      );
+      this.markLabelDownloaded(storeId, userId, orderId);
+      return cached;
+    }
+
+    // === MISS: идём в Ozon ===
     const details = await OzonService.getOrderDetails(storeId, orderId);
     if (!details) throw new Error('Не удалось получить данные заказа из Ozon');
 
@@ -946,6 +963,16 @@ class OrderService {
       pollDelays: [2000, 3000, 3000, 3000, 5000],
       taskRetries: 1,
     });
+
+    // Кэшируем (best effort — ошибка записи не должна ломать скачивание)
+    try {
+      LabelCacheService.set(storeId, orderId, labelBuffer);
+      console.log(
+        `[getLabel][store ${storeId}] ${orderId}: fetched from Ozon + cached (${(labelBuffer.length / 1024).toFixed(0)} КБ)`
+      );
+    } catch (cacheErr) {
+      console.warn(`[getLabel] cache write failed (${orderId}):`, cacheErr.message);
+    }
 
     // пометить как скачано (и в памяти, и в orderStateCache)
     this.markLabelDownloaded(storeId, userId, orderId);
@@ -989,9 +1016,23 @@ class OrderService {
   /**
    * Фоновая доготовка этикетки после finishOrder.
    * Вызывается через setTimeout (не блокирует HTTP-ответ).
-   * Если этикетка ещё не готова — молча выходим, сотрудник повторит сам.
+   *
+   * Теперь: не только шлёт label_ready, но и СОХРАНЯЕТ PDF в локальный кэш.
+   * При ручном клике пользователь получит файл мгновенно — без ожидания Ozon.
    */
   static async tryFetchLabelWithNotification(storeId, orderId, userId) {
+    // Уже в кэше? (например, от прошлого ручного клика) — не дёргаем Ozon
+    const cached = LabelCacheService.get(storeId, orderId);
+    if (cached) {
+      console.log(
+        `[LABEL-READY][store ${storeId}] ${orderId}: уже в кэше (${(cached.length / 1024).toFixed(0)} КБ), Ozon пропущен`
+      );
+      // Оповещать не нужно — если пользователь ещё не скачал, кнопка
+      // при клике отдаст файл из кэша мгновенно. Toast не нужен (иначе
+      // дубль после каждого рестарта).
+      return;
+    }
+
     const details = await OzonService.getOrderDetails(storeId, orderId);
     if (!details || details.status !== 'awaiting_deliver') {
       console.log(
@@ -1011,9 +1052,21 @@ class OrderService {
       return;
     }
 
+    // Сохраняем в кэш (best effort)
+    try {
+      LabelCacheService.set(storeId, orderId, labelBuffer);
+      console.log(
+        `[LABEL-READY][store ${storeId}] Заказ ${orderId}: этикетка сохранена в кэш (${(labelBuffer.length / 1024).toFixed(0)} КБ)`
+      );
+    } catch (cacheErr) {
+      console.warn(
+        `[LABEL-READY] cache write failed (${orderId}):`, cacheErr.message
+      );
+    }
+
     await NotificationService.notifyUser(userId, 'label_ready', { orderId }, { storeId });
     console.log(
-      `[LABEL-READY][store ${storeId}] Заказ ${orderId}: этикетка готова, сотрудник ${userId} уведомлён`
+      `[LABEL-READY][store ${storeId}] Заказ ${orderId}: сотрудник ${userId} уведомлён`
     );
   }
 
@@ -1075,71 +1128,130 @@ class OrderService {
   }
 
   /**
- * Предзагрузка картинок для набора заказов ОДНИМ запросом к Ozon.
- *
- * Зачем: без этой функции `attachProductImages` для каждого заказа
- * вызывает `OzonService.fetchProductsImages` со своим набором SKU →
- * N запросов. С rate-limit они идут последовательно, но всё равно
- * медленно. Здесь собираем ВСЕ SKU со всех заказов в один Set и делаем
- * ОДИН запрос — Ozon спокойно принимает до 1000 SKU за раз.
- *
- * После предзагрузки картинки лежат в `productImagesCache` под ключом
- * `storeId:offer_id`, и `attachProductImages` берёт их оттуда без сети.
- *
- * @param {string|number} storeId
- * @param {Array<Array<object>>} productLists - массив списков товаров
- *   (по одному на заказ). Может быть `[order1.products, order2.products, ...]`.
- */
+   * Предзагрузка картинок для набора заказов. Трёхуровневый кэш:
+   *   1. memory (productImagesCache) — самый быстрый;
+   *   2. disk (images-cache/{storeId}/{offerId}.json, 7 дней) — переживает рестарт;
+   *   3. Ozon /v3/product/info/list — только для промахов.
+   *
+   * Ключ — offer_id (стабильнее sku, совпадает с memory-cache).
+   * Товары без offer_id (редкий edge case) — идут в Ozon по sku, как раньше,
+   * но на диск не кэшируются (нечего использовать как ключ).
+   */
   static async prefetchProductImages(storeId, productLists) {
-    const allSkus = new Set();
-    // Собираем sku, которых ещё нет в кэше.
+    if (!Array.isArray(productLists) || !productLists.length) return;
+
+    // 1. Собираем offer_id (у кого есть) и sku-only (fallback)
+    const offerIds = new Set();
+    const skuOnly = new Set();
+    const offerToSku = new Map();   // offer_id → sku (для записи в disk JSON)
+
     for (const products of productLists) {
       if (!Array.isArray(products)) continue;
       for (const p of products) {
-        if (!p || !p.sku) continue;
-        // Если у товара есть offer_id и он уже кэширован — не запрашиваем.
+        if (!p) continue;
         if (p.offer_id) {
-          const key = stateKey(storeId, String(p.offer_id));
-          const cached = productImagesCache.get(key);
-          if (cached && Array.isArray(cached.images) && cached.images.length) continue;
+          offerIds.add(String(p.offer_id));
+          if (p.sku) offerToSku.set(String(p.offer_id), String(p.sku));
+        } else if (p.sku) {
+          skuOnly.add(String(p.sku));
         }
-        allSkus.add(String(p.sku));
       }
     }
-    if (!allSkus.size) return;
 
-    try {
-      const imageMap = await OzonService.fetchProductsImages(
-        storeId,
-        Array.from(allSkus)
-      );
-      // Кэшируем результат по offer_id (картинки общие для артикула).
-      for (const products of productLists) {
-        if (!Array.isArray(products)) continue;
-        for (const p of products) {
-          if (!p || !p.offer_id || !p.sku) continue;
-          const key = stateKey(storeId, String(p.offer_id));
-          const cached = productImagesCache.get(key);
-          if (cached && cached.images && cached.images.length) continue;
-          const urls = imageMap[String(p.sku)];
+    // 2. Memory hits + список тех, кому нужен disk
+    const needFromDisk = [];
+    for (const oid of offerIds) {
+      const key = stateKey(storeId, oid);
+      const cached = productImagesCache.get(key);
+      if (cached && Array.isArray(cached.images) && cached.images.length) {
+        cached.updatedAt = Date.now();
+      } else {
+        needFromDisk.push(oid);
+      }
+    }
+
+    // 3. Disk hits (параллельно) + список тех, кому нужен Ozon
+    const diskMisses = [];
+    await Promise.all(
+      needFromDisk.map(async (oid) => {
+        const disk = ImageCacheService.get(storeId, oid);
+        if (disk) {
+          productImagesCache.set(stateKey(storeId, oid), {
+            sku: disk.sku || offerToSku.get(oid) || null,
+            images: disk.images,
+            updatedAt: Date.now(),
+          });
+        } else {
+          diskMisses.push(oid);
+        }
+      })
+    );
+
+    // 4. Ozon по offer_id (только промахи disk)
+    if (diskMisses.length > 0) {
+      try {
+        const imageMap = await OzonService.fetchProductsImages(
+          storeId, diskMisses, { by: 'offer_id' }
+        );
+        let cachedToMemory = 0;
+        let cachedToDisk = 0;
+        for (const oid of diskMisses) {
+          const urls = imageMap[oid];
           if (!urls || !urls.length) continue;
-          productImagesCache.set(key, {
-            sku: String(p.sku),
+          const sku = offerToSku.get(oid) || null;
+
+          productImagesCache.set(stateKey(storeId, oid), {
+            sku,
             images: urls,
             updatedAt: Date.now(),
           });
+          cachedToMemory++;
+
+          try {
+            ImageCacheService.set(storeId, oid, { sku, images: urls });
+            cachedToDisk++;
+          } catch (diskErr) {
+            console.warn(
+              `[prefetchProductImages] disk write failed (${oid}):`, diskErr.message
+            );
+          }
         }
+        console.log(
+          `[OrderService][store ${storeId}] prefetchProductImages: ` +
+          `by offer_id — ${diskMisses.length} miss, +${cachedToMemory} memory, ` +
+          `+${cachedToDisk} disk`
+        );
+      } catch (err) {
+        console.error(
+          `[OrderService][store ${storeId}] prefetchProductImages (by offer_id): ${err.message}`
+        );
       }
-      console.log(
-        `[OrderService][store ${storeId}] prefetchProductImages: ` +
-        `запрошено ${allSkus.size} SKU, кэшировано ${imageMap && Object.keys(imageMap).length || 0}`
-      );
-    } catch (err) {
-      // Не критично: attachProductImages потом попробует сам, для каждого
-      // заказа — с rate-limit, медленно, но надёжно.
-      console.error(
-        `[OrderService][store ${storeId}] prefetchProductImages: ${err.message}`
-      );
+    }
+
+    // 5. SKU-only fallback (редкий кейс — товары без offer_id)
+    if (skuOnly.size > 0) {
+      try {
+        const imageMap = await OzonService.fetchProductsImages(
+          storeId, Array.from(skuOnly)
+        );
+        for (const products of productLists) {
+          if (!Array.isArray(products)) continue;
+          for (const p of products) {
+            if (!p || p.offer_id || !p.sku) continue;
+            const urls = imageMap[String(p.sku)];
+            if (!urls || !urls.length) continue;
+            p.images = urls.map((url) => ({ url, name: p.name }));
+          }
+        }
+        console.log(
+          `[OrderService][store ${storeId}] prefetchProductImages: ` +
+          `by sku (fallback) — ${skuOnly.size} sku`
+        );
+      } catch (err) {
+        console.error(
+          `[OrderService][store ${storeId}] prefetchProductImages (by sku): ${err.message}`
+        );
+      }
     }
   }
 
@@ -1149,6 +1261,8 @@ class OrderService {
   static async attachProductImages(storeId, products) {
     if (!Array.isArray(products) || !products.length) return products || [];
 
+    // 1. Memory hits + список тех, кому нужен disk
+    const needFromDisk = [];
     const needSkus = new Set();
 
     for (const p of products) {
@@ -1156,37 +1270,92 @@ class OrderService {
         const key = stateKey(storeId, String(p.offer_id));
         const cached = productImagesCache.get(key);
         if (cached && cached.images && cached.images.length) {
-          p.images = cached.images.map(url => ({ url, name: p.name }));
+          p.images = cached.images.map((url) => ({ url, name: p.name }));
           cached.updatedAt = Date.now();
-        } else if (p.sku) {
-          needSkus.add(String(p.sku));
+        } else {
+          needFromDisk.push(String(p.offer_id));
         }
       } else if (p.sku) {
         needSkus.add(String(p.sku));
       }
     }
 
-    if (needSkus.size) {
-      const imageMap = await OzonService.fetchProductsImages(storeId, Array.from(needSkus));
-      for (const p of products) {
-        if (p.images || !p.sku) continue;
-        const urls = imageMap[String(p.sku)];
-        if (!urls || !urls.length) continue;
-        p.images = urls.map(url => ({ url, name: p.name }));
-        if (p.offer_id) {
-          productImagesCache.set(stateKey(storeId, String(p.offer_id)), {
-            sku: String(p.sku),
+    // 2. Disk hits (параллельно)
+    const diskMisses = [];
+    await Promise.all(
+      needFromDisk.map(async (oid) => {
+        const disk = ImageCacheService.get(storeId, oid);
+        if (disk) {
+          productImagesCache.set(stateKey(storeId, oid), {
+            sku: disk.sku,
+            images: disk.images,
+            updatedAt: Date.now(),
+          });
+          const p = products.find((x) => String(x.offer_id) === oid);
+          if (p) p.images = disk.images.map((url) => ({ url, name: p.name }));
+        } else {
+          diskMisses.push(oid);
+        }
+      })
+    );
+
+    // 3. Ozon по offer_id (только промахи disk+memory)
+    if (diskMisses.length > 0) {
+      try {
+        const imageMap = await OzonService.fetchProductsImages(
+          storeId, diskMisses, { by: 'offer_id' }
+        );
+        for (const oid of diskMisses) {
+          const urls = imageMap[oid];
+          if (!urls || !urls.length) continue;
+          const p = products.find((x) => String(x.offer_id) === oid);
+          const sku = p?.sku || null;
+
+          productImagesCache.set(stateKey(storeId, oid), {
+            sku,
             images: urls,
             updatedAt: Date.now(),
           });
+          if (p) p.images = urls.map((url) => ({ url, name: p.name }));
+
+          try {
+            ImageCacheService.set(storeId, oid, { sku, images: urls });
+          } catch (diskErr) {
+            console.warn(
+              `[attachProductImages] disk write failed (${oid}):`, diskErr.message
+            );
+          }
         }
+      } catch (err) {
+        console.error(
+          `[attachProductImages][store ${storeId}] by offer_id: ${err.message}`
+        );
+      }
+    }
+
+    // 4. SKU-only fallback (товары без offer_id)
+    if (needSkus.size > 0) {
+      try {
+        const imageMap = await OzonService.fetchProductsImages(
+          storeId, Array.from(needSkus)
+        );
+        for (const p of products) {
+          if (p.images && p.images.length) continue;
+          if (!p.sku) continue;
+          const urls = imageMap[String(p.sku)];
+          if (!urls || !urls.length) continue;
+          p.images = urls.map((url) => ({ url, name: p.name }));
+        }
+      } catch (err) {
+        console.error(
+          `[attachProductImages][store ${storeId}] by sku: ${err.message}`
+        );
       }
     }
 
     for (const p of products) {
       if (!p.images) p.images = [];
     }
-
     return products;
   }
 

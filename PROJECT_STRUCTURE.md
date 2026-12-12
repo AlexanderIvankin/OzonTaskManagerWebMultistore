@@ -1,10 +1,10 @@
 # Project Structure
 
-_Auto-generated: 2026-11-25 17:46:19 UTC_
+_Auto-generated: 2026-12-12 13:17:40 UTC_
 
 **Root:** `OzonTaskManagerWebMultistore`  
-**Files shown:** 226  
-**Directories shown:** 43
+**Files shown:** 239  
+**Directories shown:** 44
 
 ## Tree
 
@@ -50,6 +50,7 @@ OzonTaskManagerWebMultistore/
 │   │   │   ├── ChatAttachment.js
 │   │   │   ├── ChatMessage.js
 │   │   │   ├── ChatThread.js
+│   │   │   ├── ClientBlacklist.js
 │   │   │   ├── Earnings.js
 │   │   │   ├── EmailVerification.js
 │   │   │   ├── index.js
@@ -73,16 +74,20 @@ OzonTaskManagerWebMultistore/
 │   │   ├── services/
 │   │   │   ├── AuthService.js
 │   │   │   ├── BackupService.js
+│   │   │   ├── BulkAssignService.js
 │   │   │   ├── ChatService.js
 │   │   │   ├── ChatStorageService.js
 │   │   │   ├── CooldownService.js
 │   │   │   ├── EarningsService.js
 │   │   │   ├── EmailService.js
+│   │   │   ├── ImageCacheService.js
+│   │   │   ├── LabelCacheService.js
 │   │   │   ├── LozonResolver.js
 │   │   │   ├── MaterialsService.js
 │   │   │   ├── ModelDownloadTaskService.js
 │   │   │   ├── ModelService.js
 │   │   │   ├── NotificationService.js
+│   │   │   ├── OrderPhotoService.js
 │   │   │   ├── OrderService.js
 │   │   │   ├── OzonService.js
 │   │   │   ├── PdfReturnsTableParser.js
@@ -164,9 +169,12 @@ OzonTaskManagerWebMultistore/
 │   │   │   │   ├── separator.tsx
 │   │   │   │   ├── switch.tsx
 │   │   │   │   └── table.tsx
+│   │   │   ├── BulkAssignProgressModal.tsx
 │   │   │   ├── CompletedOrderCard.tsx
 │   │   │   ├── FillStatsDialog.tsx
 │   │   │   ├── OrderCard.tsx
+│   │   │   ├── OrderPhotosModal.tsx
+│   │   │   ├── OrderPhotosUpload.tsx
 │   │   │   ├── OrderProductsList.tsx
 │   │   │   ├── OrderTotalAmount.tsx
 │   │   │   ├── PhoneInput.tsx
@@ -174,7 +182,8 @@ OzonTaskManagerWebMultistore/
 │   │   │   ├── ProductStatsBlock.tsx
 │   │   │   ├── ProtectedRoute.tsx
 │   │   │   ├── RoleBadge.tsx
-│   │   │   └── StoreCard.tsx
+│   │   │   ├── StoreCard.tsx
+│   │   │   └── ToastPositionPicker.tsx
 │   │   ├── hooks/
 │   │   │   ├── useChatPanel.ts
 │   │   │   ├── useChatSocket.ts
@@ -182,9 +191,11 @@ OzonTaskManagerWebMultistore/
 │   │   │   ├── useModelDownload.ts
 │   │   │   └── usePushSubscription.ts
 │   │   ├── lib/
+│   │   │   ├── imageCompress.ts
 │   │   │   ├── notify.ts
 │   │   │   ├── socket.ts
 │   │   │   ├── theme.ts
+│   │   │   ├── toastPosition.ts
 │   │   │   ├── urls.ts
 │   │   │   └── utils.ts
 │   │   ├── pages/
@@ -222,13 +233,16 @@ OzonTaskManagerWebMultistore/
 │   │   │   │   └── Register.tsx
 │   │   │   ├── ResetPassword/
 │   │   │   │   └── ResetPassword.tsx
+│   │   │   ├── Settings/
+│   │   │   │   └── GlobalSettings.tsx
 │   │   │   ├── Support/
 │   │   │   │   └── Support.tsx
 │   │   │   └── VerifyEmail/
 │   │   │       └── VerifyEmail.tsx
 │   │   ├── store/
 │   │   │   ├── authSlice.ts
-│   │   │   └── index.ts
+│   │   │   ├── index.ts
+│   │   │   └── preferencesSlice.ts
 │   │   ├── types/
 │   │   │   ├── index.ts
 │   │   │   └── returns.ts
@@ -303,6 +317,8 @@ _Пропущены намеренно (сборка, кэш, секреты, т
 - `build/`
 - `coverage/`
 - `dist/`
+- `images-cache/`
+- `labels-cache/`
 - `logs/`
 - `models-cache/`
 - `node_modules/`

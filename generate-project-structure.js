@@ -65,6 +65,8 @@ const EXCLUDED_DIRS = new Set([
   'outputs',       // создаётся сервисами экспорта
   'logs',
   'models-cache',  // кэш S3-моделей
+  'labels-cache',  // кэш этикеток заказов
+  'images-cache',  // кэш фотографий заказов
   'uploads',       // временные загрузки multer
 ]);
 

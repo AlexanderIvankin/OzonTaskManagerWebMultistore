@@ -219,6 +219,7 @@ initSocket(server);
     scheduler.startDailyBackupChecker();
     scheduler.startNotificationsCleanup();
     scheduler.startOrderPhotosCleanupChecker();
+    scheduler.startOrderCacheCleanupChecker();
     scheduler.startModelsMaintenanceChecker();
     scheduler.startBulkAssignCleanupChecker();
     scheduler.startGuestCleanupChecker();

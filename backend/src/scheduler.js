@@ -5,6 +5,8 @@ const { getStoreDB } = require('./config/database');
 const stores = require('./config/stores');
 const OrderService = require('./services/OrderService');
 const OrderPhotoService = require('./services/OrderPhotoService');
+const LabelCacheService = require('./services/LabelCacheService');
+const ImageCacheService = require('./services/ImageCacheService');
 const OzonService = require('./services/OzonService');
 const EarningsService = require('./services/EarningsService');
 const BackupService = require('./services/BackupService');
@@ -1156,6 +1158,45 @@ function stopOrderPhotosCleanupChecker() {
 }
 
 // ============================================================================
+//  9.7. ОЧИСТКА ЛОКАЛЬНЫХ КЭШЕЙ ЗАКАЗОВ (labels-cache + images-cache, per-store)
+// ============================================================================
+// Отдельно от orderPhotosCleanupRunner.
+// Здесь — только локальные файлы на диске:
+//   • backend/labels-cache/{storeId}/{orderId}.pdf  (PDF этикеток, TTL 7 дней)
+//   • backend/images-cache/{storeId}/{offerId}.json (картинки товаров, TTL 7 дней)
+const orderCacheCleanupRunner = createPerStoreDailyRunner({
+  name: 'orderCacheCleanup',
+  targetHour: envInt('ORDER_CACHE_CLEANUP_HOUR', 4, 0, 23),
+  targetMinute: envInt('ORDER_CACHE_CLEANUP_MINUTE', 30, 0, 59),
+  maxAttempts: envInt('ORDER_CACHE_CLEANUP_MAX_ATTEMPTS', 3, 1, 60),
+  run: async (storeId) => {
+    const labelDays = config.labelsCache?.ttlDays || 7;
+    const labelResult = LabelCacheService.cleanupOlderThan(storeId, labelDays);
+
+    const imageDays = config.imagesCache?.ttlDays || 7;
+    const imageResult = ImageCacheService.cleanupOlderThan(storeId, imageDays);
+
+    if (
+      labelResult.deleted || labelResult.orphans ||
+      imageResult.deleted || imageResult.orphans
+    ) {
+      console.log(
+        `[SCHEDULER][store ${storeId}] OrderCache cleanup: ` +
+        `labels -${labelResult.deleted} (+${labelResult.orphans} tmp), ` +
+        `images -${imageResult.deleted} (+${imageResult.orphans} tmp)`
+      );
+    }
+  },
+});
+
+function startOrderCacheCleanupChecker() {
+  orderCacheCleanupRunner.start();
+}
+function stopOrderCacheCleanupChecker() {
+  orderCacheCleanupRunner.stop();
+}
+
+// ============================================================================
 //  10. ОБСЛУЖИВАНИЕ 3D-МОДЕЛЕЙ (глобально, ежечасно)
 // ============================================================================
 let modelsMaintenanceInterval = null;
@@ -1472,6 +1513,7 @@ function stopAll() {
   try { stopCancelledOrdersChecker(); } catch { /* ignore */ }
   try { stopOrderStatusSyncChecker(); } catch { /* ignore */ }
   try { stopOrderPhotosCleanupChecker(); } catch { /* ignore */ }
+  try { stopOrderCacheCleanupChecker(); } catch { /* ignore */ }
   try { stopModelsMaintenanceChecker(); } catch { /* ignore */ }
   try { stopBulkAssignCleanupChecker(); } catch { /* ignore */ }
   try { stopGuestCleanupChecker(); } catch { /* ignore */ }
@@ -1524,6 +1566,9 @@ module.exports = {
 
   startOrderPhotosCleanupChecker,
   stopOrderPhotosCleanupChecker,
+
+  startOrderCacheCleanupChecker,
+  stopOrderCacheCleanupChecker,
 
   startModelsMaintenanceChecker,
   stopModelsMaintenanceChecker,

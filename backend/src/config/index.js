@@ -102,6 +102,20 @@ module.exports = {
     presignTtlSec: int('ORDER_PHOTOS_PRESIGN_TTL_SEC', 300),
   },
 
+  // --- Локальный кэш PDF-этикеток (диск) ---
+  labelsCache: {
+    // TTL хранения (дней). Чистится orderCacheCleanupRunner.
+    // 7 дней — этикетка нужна до отправки заказа, дальше архив неактуален.
+    ttlDays: int('LABELS_CACHE_TTL_DAYS', 7),
+  },
+
+  // --- Локальный кэш картинок товаров (диск) ---
+  imagesCache: {
+    // TTL хранения (дней). Чистится orderCacheCleanupRunner.
+    // 7 дней — картинки товаров меняются редко, неделя покрывает сессию.
+    ttlDays: int('IMAGES_CACHE_TTL_DAYS', 7),
+  },
+
   // --- Бэкапы БД (локально + S3) ---
   backup: {
     // Включить выгрузку архива всех БД на S3 после ежедневного бэкапа

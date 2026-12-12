@@ -465,23 +465,33 @@ class OzonService {
     }
   }
 
-  // --- Получение фотографий по SKU ---
-  static async fetchProductsImages(storeId, skuList) {
-    if (!skuList.length || MOCK_MODE) return {};
+  // --- Получение фотографий по SKU (или по offer_id) ---
+  // /v3/product/info/list поддерживает и sku, и offer_id, и product_id.
+  // Ключ в ответе — тот же, по которому искали (item.sku или item.offer_id).
+  //
+  // @param {string[]} ids
+  // @param {{ by?: 'sku'|'offer_id' }} [opts]
+  static async fetchProductsImages(storeId, ids, { by = 'sku' } = {}) {
+    if (!ids.length || MOCK_MODE) return {};
     const client = getClient(storeId);
     try {
+      const body = by === 'offer_id'
+        ? { offer_id: ids.map((s) => String(s)) }
+        : { sku: ids.map((s) => String(s)) };
+
       const response = await withRateLimit(storeId, () =>
         requestWithRetry(
-          () => client.post('/v3/product/info/list', {
-            sku: skuList.map(s => String(s))
-          }),
-          { context: `fetchProductsImages[${storeId}]` }
+          () => client.post('/v3/product/info/list', body),
+          { context: `fetchProductsImages[${storeId}][by=${by}]` }
         )
       );
       const items = response.data.items || [];
       const imageMap = {};
       const MAX_IMAGES_PER_PRODUCT = 6;
       for (const item of items) {
+        const key = by === 'offer_id' ? item.offer_id : item.sku;
+        if (!key) continue;
+
         const collected = [];
         if (Array.isArray(item.primary_image)) collected.push(...item.primary_image);
         if (Array.isArray(item.images)) collected.push(...item.images);
@@ -492,11 +502,14 @@ class OzonService {
           uniqueUrls.push(u);
           if (uniqueUrls.length >= MAX_IMAGES_PER_PRODUCT) break;
         }
-        if (uniqueUrls.length) imageMap[item.sku] = uniqueUrls;
+        if (uniqueUrls.length) imageMap[String(key)] = uniqueUrls;
       }
       return imageMap;
     } catch (error) {
-      console.error(`[Ozon][store ${storeId}] Ошибка получения фото:`, error.message);
+      console.error(
+        `[Ozon][store ${storeId}] Ошибка получения фото (by=${by}):`,
+        error.message
+      );
       return {};
     }
   }
