@@ -735,10 +735,6 @@ async function runAwaitingDeliverReminder(storeId, delayHours, options = {}) {
   const placeholders = orderIds.map(() => '?').join(',');
   const cutoff = Date.now() - delayHours * 60 * 60 * 1000;
 
-  const todayStart = getLocalDate();
-  todayStart.setHours(0, 0, 0, 0);
-  const todayStartMs = todayStart.getTime();
-
   // is_fired теперь в user_stores, не в users. JOIN по (user_id, store_id).
   const completedAssignments = await db.all(
     `SELECT
@@ -783,13 +779,35 @@ async function runAwaitingDeliverReminder(storeId, delayHours, options = {}) {
       reminder_count: reminderCount,
     } = assignment;
 
+    // === Пороги времени ===
+    // daysPassed — от завершения заказа (для revoke-порога).
+    // hoursSinceLastReminder — от ПОСЛЕДНЕГО напоминания (для защиты от
+    // «в 07:01 напомнили → в 16:00 обнулили через 9 часов»).
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const HOUR_MS = 60 * 60 * 1000;
+
     const daysPassed = Math.max(
       0,
-      Math.floor((Date.now() - Number(completedAt)) / (24 * 60 * 60 * 1000))
+      Math.floor((Date.now() - Number(completedAt)) / DAY_MS)
     );
 
+    const lastReminderAt = sentAt ? Number(sentAt) : 0;
+    const hoursSinceLastReminder = lastReminderAt > 0
+      ? (Date.now() - lastReminderAt) / HOUR_MS
+      : Infinity;
+    // Полные сутки с последнего напоминания. true — либо напоминание
+    // было >=24ч назад, либо его вообще не было (например, сотрудник
+    // уволен до первого напоминания — revoke по порогу от завершения).
+    const hasFullDaySinceReminder =
+      lastReminderAt === 0 || hoursSinceLastReminder >= 24;
+
     // --- 3-й шаг: обнуляем заработок ---
-    if (daysPassed >= revokeDays) {
+    // Условия для revoke:
+    //   1) daysPassed >= revokeDays — порог от завершения заказа;
+    //   2) прошли полные 24 часа с последнего напоминания — сотрудник
+    //      должен иметь хотя бы сутки на реакцию.
+    // Если (1) выполнено, а (2) — нет, просто ждём следующего тика.
+    if (daysPassed >= revokeDays && hasFullDaySinceReminder) {
       try {
         const result = await EarningsService.revokeOrderEarnings(storeId, userId, orderId, {
           reason: `Заказ ${orderId} не отправлен ${daysPassed} дн. — заработок обнулён автоматически`,
@@ -884,8 +902,10 @@ async function runAwaitingDeliverReminder(storeId, delayHours, options = {}) {
       continue;
     }
 
-    // Напоминание — не чаще одного раза в сутки
-    if (sentAt && Number(sentAt) >= todayStartMs) continue;
+    // Напоминание — не чаще одного раза в 24 часа (а не «календарные сутки»).
+    // Раньше проверяли `sentAt >= todayStartMs` — можно было отправить
+    // вчера 23:59 и сегодня 00:01 (разница 2 минуты). Теперь — жёсткие 24 часа.
+    if (lastReminderAt > 0 && hoursSinceLastReminder < 24) continue;
 
     let amount = null;
     try {
