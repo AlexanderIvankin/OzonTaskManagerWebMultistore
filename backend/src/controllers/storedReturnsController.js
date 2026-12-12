@@ -77,23 +77,39 @@ exports.addManual = async (req, res, next) => {
     );
     res.status(201).json({ ok: true, ...result });
   } catch (err) {
-    // Бизнес-ошибки → 400 с текстом, без next(err).
-    // next(err) — только для настоящих 500 (неожиданные исключения).
-    const BUSINESS_PATTERNS = [
-      'Укажите', 'отключено', 'максимум',
-      'Не удалось опознать', 'несколько товаров',
-      'не сопоставлен', 'не синхронизирован', 'не найден',
-    ];
-    if (err.message && BUSINESS_PATTERNS.some((p) => err.message.includes(p))) {
+    // 1. Структурированные валидационные ошибки (StoredReturn.upsert,
+    //    превентивные проверки в сервисе) — 400, без server_errors.
+    if (err.code === 'VALIDATION_ERROR') {
+      console.warn(`[addManual] Отклонено: ${err.message}`);
       return res.status(400).json({ error: err.message });
     }
-    // Ozon API вернул ошибку (сеть/5xx) — тоже 400 с деталями
+
+    // 2. Бизнес-ошибки (текст-паттерны) — тоже 400.
+    const BUSINESS_PATTERNS = [
+      'Укажите', 'отключено', 'максимум',
+      'Не удалось опознать', 'Не удалось определить',
+      'несколько товаров',
+      'не сопоставлен', 'не синхронизирован', 'не найден',
+      'используйте поле', 'используйте offer_id', 'используйте barcode',
+      'lozon_id не принимается',
+      'Ozon не знает',
+      'Barcode «',
+      'barcode не найден',
+    ];
+    if (err.message && BUSINESS_PATTERNS.some((p) => err.message.includes(p))) {
+      console.warn(`[addManual] Отклонено: ${err.message}`);
+      return res.status(400).json({ error: err.message });
+    }
+
+    // 3. Ozon API вернул ошибку (сеть / 5xx) — 400 с деталями.
     if (err.response?.data) {
       return res.status(400).json({
         error: `Ozon API: ${err.message}`,
         details: err.response.data,
       });
     }
+
+    // 4. Всё остальное — реальная серверная ошибка (500, в журнал).
     console.error('[addManual] Неожиданная ошибка:', err);
     next(err);
   }
@@ -147,13 +163,22 @@ exports.importExcel = async (req, res, next) => {
       skippedFileName,
     });
   } catch (err) {
+    // Новое: валидационные ошибки из upsert/сервиса — 400, не 500.
+    if (err.code === 'VALIDATION_ERROR') {
+      console.warn(`[importExcel] Отклонено: ${err.message}`);
+      return res.status(400).json({ error: err.message });
+    }
+
+    // Существующие проверки (колонки / пусто / отключено):
     if (err.message && (
       err.message.includes('отключено') ||
       err.message.includes('колонки') ||
+      err.message.includes('Нужны колонки') ||
       err.message.includes('пуст')
     )) {
       return res.status(400).json({ error: err.message });
     }
+
     next(err);
   } finally {
     if (filePath) { try { fs.unlinkSync(filePath); } catch { /* ignore */ } }

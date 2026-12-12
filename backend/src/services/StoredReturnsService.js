@@ -402,6 +402,21 @@ class StoredReturnsService {
         });
         continue;
       }
+      
+      // Defensive: если резолвер вернул ok:true без offer_id (аномалия
+      // состояния БД) — отклоняем с понятным сообщением, а не 500.
+      if (!resolved.offer_id) {
+        errors.push({
+          row: v.row,
+          box_number: v.box,
+          offer_id: v.offer || null,
+          lozon_id: v.loz || null,
+          quantity: v.qty,
+          error: 'артикул не сопоставлен — используйте offer_id или загрузите PDF-акт',
+        });
+        continue;
+      }
+
       try {
         const r = await StoredReturn.upsert(db, userId, {
           boxNumber: v.box,
@@ -711,6 +726,16 @@ class StoredReturnsService {
         lozon_not_supported_in_bulk: `lozon_id не принимается в этой форме. Введите barcode (ii.../%...) или offer_id.`,
         lozon_not_found_in_ozon: `Ozon не знает lozon_id «${genericInput}». Проверьте, что возврат создан в Ozon, или используйте offer_id.`,
       }[resolved.reason] || `Не удалось опознать «${genericInput}».`;
+    }
+
+    // Defensive: если резолвер вернул ok:true без offer_id (аномалия
+    // состояния БД) — отклоняем с понятным сообщением, а не 500.
+    if (!resolved.offer_id) {
+      const err = new Error(
+        `Не удалось определить артикул. Используйте offer_id напрямую или загрузите PDF-акт.`
+      );
+      err.code = 'VALIDATION_ERROR';
+      throw err;
     }
 
     const db = getUsersDB();

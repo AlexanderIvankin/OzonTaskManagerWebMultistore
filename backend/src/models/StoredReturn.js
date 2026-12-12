@@ -37,8 +37,18 @@ class StoredReturn {
       sourceOrderId = null,
     } = data;
 
-    if (!offerId) throw new Error('StoredReturn.upsert: offer_id обязателен');
-    if (!boxNumber) throw new Error('StoredReturn.upsert: box_number обязателен');
+    if (!offerId) {
+      const err = new Error('Не удалось определить артикул. Используйте offer_id напрямую или загрузите PDF-акт.');
+      err.code = 'VALIDATION_ERROR';
+      err.field = 'offer_id';
+      throw err;
+    }
+    if (!boxNumber) {
+      const err = new Error('Не указан номер/название коробки.');
+      err.code = 'VALIDATION_ERROR';
+      err.field = 'box_number';
+      throw err;
+    }
 
     const now = Date.now();
     const qty = Math.max(1, parseInt(quantity, 10) || 1);
