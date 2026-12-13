@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useSelector } from "react-redux";
 import { RootState } from "../../store";
 import { adminApi, Warehouse } from "../../api/admin";
@@ -7,6 +7,7 @@ import { BulkAssignProgressModal } from "../../components/BulkAssignProgressModa
 import { ProductImages } from "../../components/ProductImages";
 import { ProductStatsBlock } from "../../components/ProductStatsBlock";
 import { OrderTotalAmount } from "../../components/OrderTotalAmount";
+import { onNotificationNew, onSocketConnect } from "../../lib/socket";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -212,25 +213,28 @@ export const OrdersManagement = () => {
   );
   const [bulkStarting, setBulkStarting] = useState(false);
 
-  const loadOrders = async (warehouseId?: string) => {
-    setLoading(true);
-    try {
-      // Явно переданный ID имеет приоритет (при смене фильтра state ещё
-      // не обновился); иначе берём текущий фильтр из state
-      const effectiveId =
-        warehouseId !== undefined
-          ? warehouseId
-          : warehouseFilter !== "all"
-            ? warehouseFilter
-            : undefined;
-      const data = await adminApi.getAwaitingOrders(effectiveId);
-      setOrders(data);
-    } catch (err: any) {
-      toast.error(err.message || "Не удалось загрузить заказы");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const loadOrders = useCallback(
+    async (warehouseId?: string) => {
+      setLoading(true);
+      try {
+        // Явно переданный ID имеет приоритет (при смене фильтра state ещё
+        // не обновился); иначе берём текущий фильтр из state
+        const effectiveId =
+          warehouseId !== undefined
+            ? warehouseId
+            : warehouseFilter !== "all"
+              ? warehouseFilter
+              : undefined;
+        const data = await adminApi.getAwaitingOrders(effectiveId);
+        setOrders(data);
+      } catch (err: any) {
+        toast.error(err.message || "Не удалось загрузить заказы");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [warehouseFilter],
+  );
 
   // Список складов для фильтра
   const loadWarehouses = async () => {
@@ -360,6 +364,32 @@ export const OrdersManagement = () => {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const off = onNotificationNew((n) => {
+      if (
+        [
+          "new_orders_available",
+          "order_finished",
+          "order_cancelled",
+          "order_unassigned",
+        ].includes(n.type)
+      ) {
+        loadOrders();
+      }
+    });
+    const offConnect = onSocketConnect(() => loadOrders());
+    const onVis = () => {
+      if (!document.hidden) loadOrders();
+    };
+    document.addEventListener("visibilitychange", onVis);
+
+    return () => {
+      off();
+      offConnect();
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [loadOrders]);
 
   const handleAssign = async (orderId: string, employeeId: string) => {
     if (!employeeId) {

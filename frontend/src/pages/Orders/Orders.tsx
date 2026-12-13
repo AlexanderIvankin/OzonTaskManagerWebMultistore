@@ -9,7 +9,11 @@ import { OrderCard } from "../../components/OrderCard";
 import { CompletedOrderCard } from "../../components/CompletedOrderCard";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { isSocketConnected } from "../../lib/socket";
+import {
+  isSocketConnected,
+  onNotificationNew,
+  onSocketConnect,
+} from "../../lib/socket";
 
 // Кулдаун кнопки «Обновить» (сек) — паритет с CooldownService.refreshOrders.
 // Серверный кулдаун — источник истины (429 + live-тост), здесь он дублируется
@@ -74,6 +78,33 @@ export const Orders = () => {
 
   useEffect(() => {
     loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    // Перезапрашиваем список при любом событии, которое может его изменить
+    const off = onNotificationNew((n) => {
+      const ORDER_EVENTS = [
+        "order_assigned",
+        "order_finished",
+        "order_cancelled",
+        "order_unassigned",
+        "label_ready",
+      ];
+      if (ORDER_EVENTS.includes(n.type)) loadAll();
+    });
+    // Переподключились после офлайна — тоже обновляем
+    const offConnect = onSocketConnect(loadAll);
+    // Вернулись на вкладку — тоже (иногда socket «проспал»)
+    const onVis = () => {
+      if (!document.hidden) loadAll();
+    };
+    document.addEventListener("visibilitychange", onVis);
+
+    return () => {
+      off();
+      offConnect();
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [loadAll]);
 
   // Синхронизация статусов ВСЕХ заказов сотрудника (активные + завершённые):

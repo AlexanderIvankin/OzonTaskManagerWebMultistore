@@ -34,6 +34,7 @@ import {
   disablePush,
   usePushSubscription,
 } from "../../hooks/usePushSubscription";
+import { useTabBadge } from "../../hooks/useTabBadge";
 import {
   playNotificationSound,
   showSystemNotification,
@@ -84,6 +85,8 @@ export const Layout = () => {
   // иначе пользователи отклоняют запрос на старте и теряют возможность
   // включить уведомления навсегда.
   usePushSubscription();
+
+  useTabBadge(unreadCount);
 
   // Непрочитанные личные оповещения для бейджа в сайдбаре. Вынесено в
   // useCallback: перезагружается по сокету и при переподключении (офлайн -> онлайн).
