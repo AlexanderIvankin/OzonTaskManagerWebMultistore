@@ -400,7 +400,35 @@ export const OrdersManagement = () => {
     try {
       await adminApi.assignOrder(orderId, parseInt(employeeId));
       toast.success(`Заказ ${orderId} назначен`);
-      loadOrders();
+
+      // === ОПТИМИСТИЧНОЕ ОБНОВЛЕНИЕ UI ===
+      // Убираем заказ из списка + чистим его выбор сотрудника/режима списка.
+      // Бэк уже записал assignment в БД, а getAwaitingOrders фильтрует по
+      // status='assigned' → фоновый loadOrders НЕ вернёт заказ обратно.
+      //
+      // assignableCount (для bulk-кнопки) пересчитается автоматически:
+      //   assignableOrders = visibleOrders.filter(o =>
+      //     selectedEmployee[o.posting_number] && !assigning[o.posting_number]
+      //   )
+      // — заказа больше нет в visibleOrders → счётчик уменьшился мгновенно.
+      setOrders((prev) => prev.filter((o) => o.posting_number !== orderId));
+
+      setSelectedEmployee((prev) => {
+        if (!(orderId in prev)) return prev;
+        const next = { ...prev };
+        delete next[orderId];
+        return next;
+      });
+      setListMode((prev) => {
+        if (!(orderId in prev)) return prev;
+        const next = { ...prev };
+        delete next[orderId];
+        return next;
+      });
+
+      // Фоновое обновление — подтянет свежие статусы/детали для ОСТАЛЬНЫХ
+      // заказов (не блокирует UI, счётчик и список уже корректны).
+      void loadOrders();
     } catch (err: any) {
       toast.error(err.message || "Ошибка назначения");
     } finally {
