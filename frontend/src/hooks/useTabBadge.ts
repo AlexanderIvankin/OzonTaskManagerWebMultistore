@@ -1,6 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 
 const FAVICON_URL = "/favicon.png";
+const BLINK_INTERVAL_MS = 5000;
 
 let baseFaviconHref: string | null = null;
 
@@ -64,35 +66,65 @@ function renderFavicon(count: number) {
 /**
  * Индикатор в браузерной вкладке (Avito-style).
  *
- * ВАЖНО: счётчик в title ВСЕГДА виден, когда есть непрочитанные.
- * Без мигания — потому что браузеры троттлят setInterval в фоне до 1/мин,
- * из-за чего мигание превращается в "счётчик мелькает раз в минуту".
+ * Title чередуется каждые 5 сек, пока есть непрочитанные и мы НЕ на /notifications:
+ *   • "(N) Ozon Manager"  — спокойный;
+ *   • "🔴 N новых — Ozon Manager" — привлекающий внимание.
  *
- * Внимание пользователя привлекают:
- *   • title "(N) Ozon Manager";
- *   • красный бейдж на favicon;
- *   • системное уведомление ОС (в Layout: showSystemNotification при document.hidden);
- *   • звук + вибрация (Layout: playNotificationSound + vibrate).
+ * Мигание ОСТАНАВЛИВАЕТСЯ, когда:
+ *   • пользователь заходит на /notifications (видит список — мигание не нужно);
+ *   • count = 0 (всё прочитано).
+ *
+ * ВАЖНО про фон:
+ *   Браузеры троттлят setInterval в неактивной вкладке
+ *   (Chrome ~1/мин, Firefox ~1/сек). Поэтому в фоне мигание медленнее —
+ *   но всё равно заметно при переключении на вкладку. Favicon-badge
+ *   статичный и виден всегда.
+ *
+ * ВАЖНО: хук использует useLocation — должен вызываться только внутри
+ * React Router (Layout под BrowserRouter — подходит).
  */
 export function useTabBadge(count: number) {
   const baseTitleRef = useRef<string | null>(null);
+  const [blinkOn, setBlinkOn] = useState(true);
+  const location = useLocation();
 
   if (baseTitleRef.current === null && typeof document !== "undefined") {
-    baseTitleRef.current = document.title.replace(/^\(\d+\)\s*/, "").trim();
+    // Убираем возможные префиксы от предыдущего рендера
+    baseTitleRef.current = document.title
+      .replace(/^\([^)]*\)\s*/, "")
+      .replace(/^🔴\s+\d+\s+новых\s+—\s+/, "")
+      .trim();
   }
   const baseTitle = baseTitleRef.current || "Ozon Manager";
 
-  // Title: статично, без мигания. Работает в фоне 100%.
+  // На странице /notifications не мигаем — пользователь видит список.
+  const isOnNotificationsPage = location.pathname.startsWith("/notifications");
+
+  // Мигание — пока есть unread и мы не на /notifications.
+  useEffect(() => {
+    if (count <= 0 || isOnNotificationsPage) {
+      // Сбрасываем в «спокойное» состояние (без таймера)
+      setBlinkOn(true);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setBlinkOn((b) => !b);
+    }, BLINK_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [count, isOnNotificationsPage]);
+
+  // Title: оба состояния показывают count
   useEffect(() => {
     if (count <= 0) {
       document.title = baseTitle;
       return;
     }
-    document.title = `(${count}) ${baseTitle}`;
-  }, [count, baseTitle]);
+    document.title = blinkOn
+      ? `(${count}) ${baseTitle}`
+      : `🔴 ${count} новых — ${baseTitle}`;
+  }, [count, blinkOn, baseTitle]);
 
-  // Favicon: статичный бейдж, обновляется только при изменении count.
-  // Никаких таймеров — троттл не мешает.
+  // Favicon — статичный badge
   useEffect(() => {
     renderFavicon(count);
   }, [count]);

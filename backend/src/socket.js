@@ -245,19 +245,19 @@ function isUserOnline(storeId, userId) {
 function notifyUser(storeId, userId, event, data) {
   if (!io || !storeId) return false;
 
-  // Глобальная per-user комната: в неё join'ится КАЖДЫЙ сокет при
-  // подключении (root + все поддомены магазинов). Эмитим сюда, а не в
-  // store-scoped комнату — так `notification_new` доходит до всех вкладок
-  // пользователя, а не только до вкладок на поддомене конкретного магазина.
-  //
-  // Это чинит: "badge в табе не обновляется в фоне, пока не откроешь
-  // store-вкладку". Причина была: `store_1:user_5` — узкая комната,
-  // вкладка на `na3d.ru` (root) в ней не состоит.
-  const room = `notifications:user_${userId}`;
-  const r = io.sockets.adapter.rooms.get(room);
-  if (!r || r.size === 0) return false;
+  const storeRoom = `store_${storeId}:user_${userId}`;
+  const globalRoom = `notifications:user_${userId}`;
 
-  io.to(room).emit(event, data);
+  // Проверяем, есть ли ХОТЬ КТО в любой из комнат. Порядок не важен —
+  // важно понять, доставлять ли (true) или слать push (false).
+  const inStore = io.sockets.adapter.rooms.get(storeRoom);
+  const inGlobal = io.sockets.adapter.rooms.get(globalRoom);
+  const hasAny = (inStore && inStore.size > 0) || (inGlobal && inGlobal.size > 0);
+  if (!hasAny) return false;
+
+  // io.to(room1).to(room2).emit() — встроенный dedupe:
+  // сокет, находящийся в обеих комнатах, получит событие ровно один раз.
+  io.to(storeRoom).to(globalRoom).emit(event, data);
   return true;
 }
 
