@@ -208,6 +208,14 @@ export const Layout = () => {
     };
   }, [dispatch]);
 
+  useEffect(() => {
+    const onVis = () => {
+      if (!document.hidden) loadUnread();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [loadUnread]);
+
   // Fade-подсказка о скролле: высота растёт/уменьшается в зависимости от
   // позиции. В самом верху topFade = 0, bottomFade = MAX (сильно намекает
   // «ниже есть ещё»), в самом низу наоборот. Сумма высот всегда ≤ max,

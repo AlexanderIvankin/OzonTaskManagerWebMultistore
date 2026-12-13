@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 const FAVICON_URL = "/favicon.png";
 
@@ -7,7 +7,7 @@ let baseFaviconHref: string | null = null;
 function getBaseFaviconHref(): string {
   if (baseFaviconHref) return baseFaviconHref;
   const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  baseFaviconHref = link?.href || FAVICON_URL;
+  baseFaviconHref = link?.href || new URL(FAVICON_URL, location.origin).href;
   return baseFaviconHref;
 }
 
@@ -16,7 +16,11 @@ function restoreFavicon() {
   if (link) link.href = getBaseFaviconHref();
 }
 
-function renderFavicon(count: number, blinkOn: boolean) {
+function renderFavicon(count: number) {
+  if (count <= 0) {
+    restoreFavicon();
+    return;
+  }
   const size = 64;
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -30,22 +34,20 @@ function renderFavicon(count: number, blinkOn: boolean) {
     ctx.clearRect(0, 0, size, size);
     ctx.drawImage(img, 0, 0, size, size);
 
-    if (count > 0 && blinkOn) {
-      const r = size * 0.35;
-      const cx = size - r;
-      const cy = r;
+    const r = size * 0.35;
+    const cx = size - r;
+    const cy = r;
 
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, 2 * Math.PI);
-      ctx.fillStyle = "#ef4444";
-      ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+    ctx.fillStyle = "#ef4444";
+    ctx.fill();
 
-      ctx.fillStyle = "white";
-      ctx.font = `bold ${Math.floor(r * 1.1)}px system-ui, -apple-system, sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(count > 99 ? "99+" : String(count), cx, cy + 1);
-    }
+    ctx.fillStyle = "white";
+    ctx.font = `bold ${Math.floor(r * 1.1)}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(count > 99 ? "99+" : String(count), cx, cy + 1);
 
     let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (!link) {
@@ -60,19 +62,19 @@ function renderFavicon(count: number, blinkOn: boolean) {
 }
 
 /**
- * Индикатор в браузерной вкладке (Avito-style):
- *   • title = "(N) Ozon Manager" когда есть непрочитанные;
- *   • badge на favicon (красный кружок с числом);
- *   • мигание пока вкладка в фоне (title ↔ 🔴 Title, favicon ↔ иконка).
+ * Индикатор в браузерной вкладке (Avito-style).
  *
- * Значение `count` — обычно непрочитанные оповещения (в Layout — уже есть).
- * В фокусе — статично, без мигания (пользователь и так видит).
+ * ВАЖНО: счётчик в title ВСЕГДА виден, когда есть непрочитанные.
+ * Без мигания — потому что браузеры троттлят setInterval в фоне до 1/мин,
+ * из-за чего мигание превращается в "счётчик мелькает раз в минуту".
+ *
+ * Внимание пользователя привлекают:
+ *   • title "(N) Ozon Manager";
+ *   • красный бейдж на favicon;
+ *   • системное уведомление ОС (в Layout: showSystemNotification при document.hidden);
+ *   • звук + вибрация (Layout: playNotificationSound + vibrate).
  */
 export function useTabBadge(count: number) {
-  const [blinkOn, setBlinkOn] = useState(true);
-  const [isVisible, setIsVisible] = useState(
-    typeof document !== "undefined" ? !document.hidden : true,
-  );
   const baseTitleRef = useRef<string | null>(null);
 
   if (baseTitleRef.current === null && typeof document !== "undefined") {
@@ -80,40 +82,22 @@ export function useTabBadge(count: number) {
   }
   const baseTitle = baseTitleRef.current || "Ozon Manager";
 
-  useEffect(() => {
-    const onVis = () => setIsVisible(!document.hidden);
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, []);
-
-  // Мигание — только когда есть что показать и вкладка в фоне
-  useEffect(() => {
-    if (count <= 0 || isVisible) {
-      setBlinkOn(true);
-      return;
-    }
-    const id = window.setInterval(() => setBlinkOn((b) => !b), 1000);
-    return () => window.clearInterval(id);
-  }, [count, isVisible]);
-
-  // Title
+  // Title: статично, без мигания. Работает в фоне 100%.
   useEffect(() => {
     if (count <= 0) {
       document.title = baseTitle;
       return;
     }
-    document.title = blinkOn ? `(${count}) ${baseTitle}` : `🔴 ${baseTitle}`;
-  }, [count, blinkOn, baseTitle]);
+    document.title = `(${count}) ${baseTitle}`;
+  }, [count, baseTitle]);
 
-  // Favicon
+  // Favicon: статичный бейдж, обновляется только при изменении count.
+  // Никаких таймеров — троттл не мешает.
   useEffect(() => {
-    if (count <= 0) {
-      restoreFavicon();
-      return;
-    }
-    renderFavicon(count, blinkOn);
-  }, [count, blinkOn]);
+    renderFavicon(count);
+  }, [count]);
 
+  // Cleanup при размонтировании
   useEffect(() => {
     return () => {
       document.title = baseTitle;

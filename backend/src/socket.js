@@ -244,9 +244,19 @@ function isUserOnline(storeId, userId) {
  */
 function notifyUser(storeId, userId, event, data) {
   if (!io || !storeId) return false;
-  const room = `store_${storeId}:user_${userId}`;
+
+  // Глобальная per-user комната: в неё join'ится КАЖДЫЙ сокет при
+  // подключении (root + все поддомены магазинов). Эмитим сюда, а не в
+  // store-scoped комнату — так `notification_new` доходит до всех вкладок
+  // пользователя, а не только до вкладок на поддомене конкретного магазина.
+  //
+  // Это чинит: "badge в табе не обновляется в фоне, пока не откроешь
+  // store-вкладку". Причина была: `store_1:user_5` — узкая комната,
+  // вкладка на `na3d.ru` (root) в ней не состоит.
+  const room = `notifications:user_${userId}`;
   const r = io.sockets.adapter.rooms.get(room);
   if (!r || r.size === 0) return false;
+
   io.to(room).emit(event, data);
   return true;
 }
