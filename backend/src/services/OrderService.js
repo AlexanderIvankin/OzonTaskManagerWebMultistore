@@ -765,10 +765,10 @@ class OrderService {
             details: freshDetails,
           });
           if (freshDetails.status && freshDetails.status !== ORDER_STATUS_DELIVER) {
-            console.warn(
-              `[FINISH][store ${storeId}] Заказ ${orderId} после подтверждения сборки в статусе "${freshDetails.status}" ` +
-              `(ожидался awaiting_deliver) — этикетка может быть недоступна`
-            );
+            // console.warn(
+            //   `[FINISH][store ${storeId}] Заказ ${orderId} после подтверждения сборки в статусе "${freshDetails.status}" ` +
+            //   `(ожидался awaiting_deliver) — этикетка может быть недоступна`
+            // );
           }
         }
       } catch (syncErr) {

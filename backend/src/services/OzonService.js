@@ -465,9 +465,9 @@ class OzonService {
     if (useCache) {
       const cached = OrderDetailsCacheService.get(storeId, orderId);
       if (cached) {
-        console.log(
-          `[Ozon][store ${storeId}] getOrderDetails ${orderId}: from cache`
-        );
+        // console.log(
+        //   `[Ozon][store ${storeId}] getOrderDetails ${orderId}: from cache`
+        // );
         return cached;
       }
     }
