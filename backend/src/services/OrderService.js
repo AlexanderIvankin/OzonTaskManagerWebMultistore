@@ -18,6 +18,7 @@ const ModelService = require('./ModelService');
 const StoredReturnsService = require('./StoredReturnsService');
 const LabelCacheService = require('./LabelCacheService');
 const ImageCacheService = require('./ImageCacheService');
+const OrderDetailsCacheService = require('./OrderDetailsCacheService');
 const OrderPhotoService = require('./OrderPhotoService');
 const { mergeLabelBuffersIfNeeded } = require('../utils');
 
@@ -619,6 +620,10 @@ class OrderService {
       try {
         const shipResult = await OzonService.confirmPostingShip(storeId, orderId);
         console.log(`[SHIP][store ${storeId}] ${orderId} — OK, result=${JSON.stringify(shipResult?.result || [])}`);
+        // Статус в Ozon изменился (awaiting_packaging → awaiting_deliver).
+        // Сбрасываем кэш деталей — следующий getOrderDetails (sync после ship,
+        // или UI) получит свежие данные, а не устаревший снимок.
+        OrderDetailsCacheService.invalidate(storeId, orderId);
       } catch (shipError) {
         if (shipError.message && shipError.message.includes('не в статусе awaiting_packaging')) {
           console.warn(`[FINISH][store ${storeId}] Заказ ${orderId} уже подтверждён (статус не awaiting_packaging)`);
@@ -1420,10 +1425,20 @@ class OrderService {
     return (products || []).map((p) => ({ ...p }));
   }
 
+  /**
+   * Детали заказа с приоритетом memory (orderStateCache) → disk (order-details-cache).
+   * forceFresh=true — всегда свежие из Ozon (например, после ship).
+   *
+   * Используется в buildActiveOrders / buildCompletedOrdersAwaitingDeliver
+   * (юзер-side UI). Бизнес-логика (assign/finish/getLabel) сюда не ходит —
+   * там прямой OzonService.getOrderDetails({ useCache: false }).
+   */
   static async resolveOrderDetails(storeId, orderId, { forceFresh = false } = {}) {
     const cached = this.getOrderState(storeId, orderId);
     if (!forceFresh && cached && cached.details) return cached;
-    const details = await OzonService.getOrderDetails(storeId, orderId);
+    const details = await OzonService.getOrderDetails(storeId, orderId, {
+      useCache: !forceFresh,
+    });
     if (!details) return cached;
     return this.cacheOrderState(storeId, orderId, {
       status: details.status || (cached ? cached.status : null),

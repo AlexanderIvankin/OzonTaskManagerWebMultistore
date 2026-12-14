@@ -3,6 +3,8 @@ const config = require('../config');
 const stores = require('../config/stores');
 const debugMode = require('../debugMode');
 
+const OrderDetailsCacheService = require('./OrderDetailsCacheService');
+
 const API_URL = 'https://api-seller.ozon.ru';
 
 // Глобальные значения — из config (единый .env)
@@ -434,8 +436,19 @@ class OzonService {
     }
   }
 
-  // --- Детали заказа ---
-  static async getOrderDetails(storeId, orderId) {
+  /**
+   * Детали заказа из Ozon.
+   *
+   * @param {string|number} storeId
+   * @param {string} orderId
+   * @param {object} [opts]
+   * @param {boolean} [opts.useCache=false]
+   *   • false (по умолчанию) — бизнес-логика: всегда свежие из Ozon,
+   *     но результат пишется в кэш (обновляет его).
+   *   • true — UI-контроллеры: сначала memory/disk, при промахе Ozon.
+   * null (заказ не найден) НЕ кэшируется.
+   */
+  static async getOrderDetails(storeId, orderId, { useCache = false } = {}) {
     if (MOCK_MODE) {
       return {
         posting_number: orderId,
@@ -447,6 +460,18 @@ class OzonService {
         delivery_method: { warehouse_id: "1234567890" }
       };
     }
+
+    // Кэш — только когда явно разрешено (UI-контроллеры)
+    if (useCache) {
+      const cached = OrderDetailsCacheService.get(storeId, orderId);
+      if (cached) {
+        console.log(
+          `[Ozon][store ${storeId}] getOrderDetails ${orderId}: from cache`
+        );
+        return cached;
+      }
+    }
+
     const client = getClient(storeId);
     try {
       const response = await withRateLimit(storeId, () =>
@@ -458,7 +483,13 @@ class OzonService {
           { context: `getOrderDetails[${storeId}]_${orderId}` }
         )
       );
-      return response.data.result;
+      const details = response.data.result;
+      if (details) {
+        // Всегда пишем в кэш: и бизнес-вызов (useCache:false) — обновляет,
+        // и UI-вызов (useCache:true, miss) — прогревает
+        OrderDetailsCacheService.set(storeId, orderId, details);
+      }
+      return details;
     } catch (error) {
       console.error(`[Ozon][store ${storeId}] Ошибка получения деталей заказа ${orderId}:`, error.message);
       return null;

@@ -4,9 +4,10 @@ const { getLocalTime, getLocalDate, getLocalTimestamp } = require('./utils');
 const { getStoreDB } = require('./config/database');
 const stores = require('./config/stores');
 const OrderService = require('./services/OrderService');
+const OrderDetailsCacheService = require('./services/OrderDetailsCacheService');
 const OrderPhotoService = require('./services/OrderPhotoService');
-const LabelCacheService = require('./services/LabelCacheService');
 const ImageCacheService = require('./services/ImageCacheService');
+const LabelCacheService = require('./services/LabelCacheService');
 const OzonService = require('./services/OzonService');
 const EarningsService = require('./services/EarningsService');
 const BackupService = require('./services/BackupService');
@@ -1294,32 +1295,38 @@ function stopOrderPhotosCleanupChecker() {
 }
 
 // ============================================================================
-//  9.7. ОЧИСТКА ЛОКАЛЬНЫХ КЭШЕЙ ЗАКАЗОВ (labels-cache + images-cache, per-store)
+//  9.7. ОЧИСТКА ЛОКАЛЬНЫХ КЭШЕЙ ЗАКАЗОВ (order-details-cache + images-cache + labels-cache, per-store)
 // ============================================================================
 // Отдельно от orderPhotosCleanupRunner.
 // Здесь — только локальные файлы на диске:
-//   • backend/labels-cache/{storeId}/{orderId}.pdf  (PDF этикеток, TTL 7 дней)
+//   • backend/order-details-cache/{storeId}/{orderId}.json (детали заказов, TTL 7 дней)
 //   • backend/images-cache/{storeId}/{offerId}.json (картинки товаров, TTL 7 дней)
+//   • backend/labels-cache/{storeId}/{orderId}.pdf  (PDF этикеток, TTL 7 дней)
 const orderCacheCleanupRunner = createPerStoreDailyRunner({
   name: 'orderCacheCleanup',
   targetHour: envInt('ORDER_CACHE_CLEANUP_HOUR', 4, 0, 23),
   targetMinute: envInt('ORDER_CACHE_CLEANUP_MINUTE', 30, 0, 59),
   maxAttempts: envInt('ORDER_CACHE_CLEANUP_MAX_ATTEMPTS', 3, 1, 60),
   run: async (storeId) => {
-    const labelDays = config.labelsCache?.ttlDays || 7;
-    const labelResult = LabelCacheService.cleanupOlderThan(storeId, labelDays);
+    const detailsTtlMin = config.orderDetailsCache?.ttlMin || 10;
+    const detailsResult = OrderDetailsCacheService.cleanupOlderThan(storeId, detailsTtlMin);
 
     const imageDays = config.imagesCache?.ttlDays || 7;
     const imageResult = ImageCacheService.cleanupOlderThan(storeId, imageDays);
 
+    const labelDays = config.labelsCache?.ttlDays || 7;
+    const labelResult = LabelCacheService.cleanupOlderThan(storeId, labelDays);
+
     if (
-      labelResult.deleted || labelResult.orphans ||
-      imageResult.deleted || imageResult.orphans
+      detailsResult.deleted || detailsResult.orphans ||
+      imageResult.deleted || imageResult.orphans ||
+      labelResult.deleted || labelResult.orphans
     ) {
       console.log(
         `[SCHEDULER][store ${storeId}] OrderCache cleanup: ` +
-        `labels -${labelResult.deleted} (+${labelResult.orphans} tmp), ` +
-        `images -${imageResult.deleted} (+${imageResult.orphans} tmp)`
+        `details -${detailsResult.deleted} (+${detailsResult.orphans} tmp)` +
+        `images -${imageResult.deleted} (+${imageResult.orphans} tmp), ` +
+        `labels -${labelResult.deleted} (+${labelResult.orphans} tmp), `
       );
     }
   },

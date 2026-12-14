@@ -373,13 +373,35 @@ export const adminApi = {
   },
 
   // === Заказы (админ) ===
-  getAwaitingOrders: (warehouseId?: string) =>
+
+  // Список заказов в очереди (awaiting_packaging).
+  // forceRefresh=false (по умолчанию) — детали заказов из memory/disk-кэша
+  //   (TTL 10 мин), бэк не дёргает Ozon N раз → страница грузится за ~1–2 сек.
+  // forceRefresh=true — принудительно свежие детали из Ozon (кнопка «Обновить»).
+  getAwaitingOrders: (
+    warehouseId?: string,
+    opts?: { forceRefresh?: boolean },
+  ) =>
     api
-      .get("/admin/orders/awaiting", { params: { warehouseId } })
+      .get("/admin/orders/awaiting", {
+        params: {
+          warehouseId,
+          forceRefresh: opts?.forceRefresh ? "true" : undefined,
+        },
+      })
       .then((res) => res.data),
 
-  getActiveOrders: () =>
-    api.get<AdminActiveOrder[]>("/admin/orders/active").then((res) => res.data),
+  // Активные заказы (назначенные). forceRefresh — как у getAwaitingOrders:
+  //   false (default) — детали из memory/disk-кэша (TTL 10 мин);
+  //   true — свежие из Ozon (кнопка «Обновить»).
+  getActiveOrders: (opts?: { forceRefresh?: boolean }) =>
+    api
+      .get<AdminActiveOrder[]>("/admin/orders/active", {
+        params: {
+          forceRefresh: opts?.forceRefresh ? "true" : undefined,
+        },
+      })
+      .then((res) => res.data),
 
   getOrderDetails: (orderId: string) =>
     api.get(`/admin/orders/${orderId}/details`).then((res) => res.data),
@@ -452,7 +474,9 @@ export const adminApi = {
     api
       .post<{
         batch: BulkAssignBatch;
-      }>(`/admin/orders/bulk-assign/${encodeURIComponent(batchId)}/retry-failed`)
+      }>(
+        `/admin/orders/bulk-assign/${encodeURIComponent(batchId)}/retry-failed`,
+      )
       .then((res) => res.data),
 
   // Сброс ВСЕХ активных назначений (аналог /clear_assignments)

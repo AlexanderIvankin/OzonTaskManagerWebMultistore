@@ -681,11 +681,20 @@ exports.getAwaitingOrders = async (req, res, next) => {
     const assignedSet = new Set(assigned.map(a => a.order_id));
     const freeOrders = allOrders.filter(order => !assignedSet.has(order.posting_number));
 
-    // Фаза 1: последовательно получаем детали всех заказов.
-    // getOrderDetails уже под rate-limit в OzonService, поэтому шторма не будет.
+    // Фаза 1: детали всех заказов.
+    // useCache=true — из memory/disk кэша (TTL 10 мин), Ozon не дёргаем.
+    // forceRefresh=true (кнопка «Обновить») — принудительно свежие из Ozon.
+    const forceRefresh =
+      req.query.forceRefresh === 'true' || req.query.forceRefresh === '1';
+    const useCache = !forceRefresh;
+
     const withDetails = [];
     for (const order of freeOrders) {
-      const details = await OzonService.getOrderDetails(storeId, order.posting_number);
+      const details = await OzonService.getOrderDetails(
+        storeId,
+        order.posting_number,
+        { useCache }
+      );
       const sourceProducts = (details && Array.isArray(details.products) && details.products.length)
         ? details.products
         : (order.products || []);
@@ -816,10 +825,19 @@ exports.getActiveOrdersAll = async (req, res, next) => {
     const storeCfg = stores.getStore(storeId);
     const result = [];
 
-    // Фаза 1: детали всех заказов (последовательно, под rate-limit).
+    // Фаза 1: детали всех заказов. useCache=true → memory/disk (TTL 10 мин).
+    // forceRefresh=true → свежие из Ozon.
+    const forceRefresh =
+      req.query.forceRefresh === 'true' || req.query.forceRefresh === '1';
+    const useCache = !forceRefresh;
+
     const withDetails = [];
     for (const a of active) {
-      const details = await OzonService.getOrderDetails(storeId, a.order_id);
+      const details = await OzonService.getOrderDetails(
+        storeId,
+        a.order_id,
+        { useCache }
+      );
       withDetails.push({ a, details, products: details?.products || [] });
     }
 

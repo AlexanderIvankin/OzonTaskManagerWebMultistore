@@ -1,9 +1,9 @@
 # Project Structure
 
-_Auto-generated: 2026-12-12 13:17:40 UTC_
+_Auto-generated: 2026-12-14 10:14:28 UTC_
 
 **Root:** `OzonTaskManagerWebMultistore`  
-**Files shown:** 239  
+**Files shown:** 241  
 **Directories shown:** 44
 
 ## Tree
@@ -87,6 +87,7 @@ OzonTaskManagerWebMultistore/
 │   │   │   ├── ModelDownloadTaskService.js
 │   │   │   ├── ModelService.js
 │   │   │   ├── NotificationService.js
+│   │   │   ├── OrderDetailsCacheService.js
 │   │   │   ├── OrderPhotoService.js
 │   │   │   ├── OrderService.js
 │   │   │   ├── OzonService.js
@@ -189,7 +190,8 @@ OzonTaskManagerWebMultistore/
 │   │   │   ├── useChatSocket.ts
 │   │   │   ├── useCrossTabAuthGuard.ts
 │   │   │   ├── useModelDownload.ts
-│   │   │   └── usePushSubscription.ts
+│   │   │   ├── usePushSubscription.ts
+│   │   │   └── useTabBadge.ts
 │   │   ├── lib/
 │   │   │   ├── imageCompress.ts
 │   │   │   ├── notify.ts
@@ -322,6 +324,7 @@ _Пропущены намеренно (сборка, кэш, секреты, т
 - `logs/`
 - `models-cache/`
 - `node_modules/`
+- `order-details-cache//`
 - `outputs/`
 - `temp/`
 - `tmp/`

@@ -7,9 +7,10 @@ ServerFiles/
 
 backend/outputs/
 
+backend/order-details-cache/
+backend/images-cache/
 backend/models-cache/
 backend/labels-cache/
-backend/images-cache/
 
 backend/logs/
 

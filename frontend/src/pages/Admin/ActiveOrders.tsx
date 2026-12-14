@@ -33,10 +33,12 @@ export const ActiveOrders = () => {
   const [employeeFilter, setEmployeeFilter] = useState("all");
   const [warehouseFilter, setWarehouseFilter] = useState("all");
 
-  const loadOrders = async () => {
+  const loadOrders = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const data = await adminApi.getActiveOrders();
+      // forceRefresh=true → свежие детали из Ozon (кнопка «🔄 Обновить»).
+      // forceRefresh=false → memory/disk-кэш (TTL 10 мин) → ~1–2 сек.
+      const data = await adminApi.getActiveOrders({ forceRefresh });
       setOrders(data);
     } catch (err: any) {
       toast.error(err.message || "Не удалось загрузить активные заказы");
@@ -46,7 +48,7 @@ export const ActiveOrders = () => {
   };
 
   useEffect(() => {
-    loadOrders();
+    loadOrders(); // кэш — при первом заходе кэш пуст → Ozon
   }, []);
 
   // Уникальные сотрудники из активных заказов
@@ -95,7 +97,7 @@ export const ActiveOrders = () => {
     try {
       await adminApi.unassignOrder(order.orderId);
       toast.success(`Заказ ${order.orderId} снят и возвращён в очередь`);
-      loadOrders();
+      loadOrders(); // кэш — детали оставшихся заказов не менялись
     } catch (err: any) {
       toast.error(err.message || "Ошибка снятия заказа");
     } finally {
@@ -115,7 +117,11 @@ export const ActiveOrders = () => {
             )}
           </span>
         </h1>
-        <Button onClick={loadOrders} disabled={loading}>
+        <Button
+          onClick={() => loadOrders(true)}
+          disabled={loading}
+          title="Загрузить свежие детали заказов из Ozon (без кэша)"
+        >
           🔄 Обновить
         </Button>
       </div>

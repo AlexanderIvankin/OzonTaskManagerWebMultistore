@@ -214,7 +214,7 @@ export const OrdersManagement = () => {
   const [bulkStarting, setBulkStarting] = useState(false);
 
   const loadOrders = useCallback(
-    async (warehouseId?: string) => {
+    async (warehouseId?: string, forceRefresh = false) => {
       setLoading(true);
       try {
         // Явно переданный ID имеет приоритет (при смене фильтра state ещё
@@ -225,7 +225,13 @@ export const OrdersManagement = () => {
             : warehouseFilter !== "all"
               ? warehouseFilter
               : undefined;
-        const data = await adminApi.getAwaitingOrders(effectiveId);
+        // forceRefresh=true → бэк идёт в Ozon за свежими деталями каждого
+        //   заказа (кнопка «🔄 Обновить» — пользователь явно хочет актуальное).
+        // forceRefresh=false → детали из memory/disk-кэша (TTL 10 мин),
+        //   Ozon не дёргается → страница грузится за ~1–2 сек.
+        const data = await adminApi.getAwaitingOrders(effectiveId, {
+          forceRefresh,
+        });
         setOrders(data);
       } catch (err: any) {
         toast.error(err.message || "Не удалось загрузить заказы");
@@ -250,7 +256,7 @@ export const OrdersManagement = () => {
   const handleWarehouseFilterChange = (value: string | null) => {
     const next = value ?? "all";
     setWarehouseFilter(next);
-    loadOrders(next === "all" ? undefined : next);
+    loadOrders(next === "all" ? undefined : next); // forceRefresh = false → кэш
   };
 
   // Фильтр «скрыть blacklisted»
@@ -375,7 +381,7 @@ export const OrdersManagement = () => {
           "order_unassigned",
         ].includes(n.type)
       ) {
-        loadOrders();
+        loadOrders();   // кэш
       }
     });
     const offConnect = onSocketConnect(() => loadOrders());
@@ -428,6 +434,7 @@ export const OrdersManagement = () => {
 
       // Фоновое обновление — подтянет свежие статусы/детали для ОСТАЛЬНЫХ
       // заказов (не блокирует UI, счётчик и список уже корректны).
+      // forceRefresh=false → кэш. Для остальных заказов детали не менялись.
       void loadOrders();
     } catch (err: any) {
       toast.error(err.message || "Ошибка назначения");
@@ -480,7 +487,8 @@ export const OrdersManagement = () => {
   };
 
   const handleBulkCompleted = () => {
-    // Свежий список заказов — назначенные должны исчезнуть из очереди
+    // Свежий список заказов — назначенные должны исчезнуть из очереди.
+    // forceRefresh=false → кэш. Детали оставшихся заказов не менялись.
     loadOrders();
   };
 
@@ -550,7 +558,11 @@ export const OrdersManagement = () => {
             </Label>
           </div>
 
-          <Button onClick={() => loadOrders()} disabled={loading}>
+          <Button
+            onClick={() => loadOrders(undefined, true)}
+            disabled={loading}
+            title="Загрузить свежие детали заказов из Ozon (без кэша)"
+          >
             🔄 Обновить
           </Button>
         </div>

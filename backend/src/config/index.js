@@ -116,6 +116,15 @@ module.exports = {
     ttlDays: int('IMAGES_CACHE_TTL_DAYS', 7),
   },
 
+  // --- Локальный кэш деталей заказа (getOrderDetails, диск) ---
+  orderDetailsCache: {
+    // TTL (минут). Чистится orderCacheCleanupRunner (раз в день).
+    // 10 минут — компромисс: UI-страницы ускоряются, а расхождение
+    // с Ozon (статус/состав) ограничено ~10 мин. Бизнес-логика
+    // (finish/assign/label) всегда без кэша, так что это только про UI.
+    ttlMin: int('ORDER_DETAILS_CACHE_TTL_MIN', 10),
+  },
+
   // --- Бэкапы БД (локально + S3) ---
   backup: {
     // Включить выгрузку архива всех БД на S3 после ежедневного бэкапа
