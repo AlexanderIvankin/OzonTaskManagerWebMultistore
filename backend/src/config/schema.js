@@ -497,6 +497,17 @@ async function createStoreSchema(db) {
     )
   `);
   await db.exec('CREATE INDEX IF NOT EXISTS idx_adjustments_active_user_id ON earnings_adjustments_active(user_id)');
+
+  // Универсальное хранилище состояния планировщика per-store.
+  // Используется для persist'а «успешно выполнено сегодня» — чтобы
+  // тяжёлые daily-задачи не перезапускались при рестарте сервера.
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS scheduler_state (
+      key        TEXT PRIMARY KEY,
+      value      TEXT,
+      updated_at INTEGER NOT NULL
+    )
+  `);
 }
 
 module.exports = {

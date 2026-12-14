@@ -23,6 +23,7 @@ const AuthService = require('./services/AuthService');
 const CooldownService = require('./services/CooldownService');
 const StoredReturnsService = require('./services/StoredReturnsService');
 const ReturnsReportService = require('./services/ReturnsReportService');
+const SchedulerStateService = require('./services/SchedulerStateService');
 const config = require('./config');
 
 // ============================================================================
@@ -112,6 +113,7 @@ function createMonthlyGate(maxAttempts = 10) {
  */
 function createPerStoreDailyRunner({
   name, targetHour, targetMinute, maxAttempts, run, isEnabled,
+  persistState = false,   // persist «успешно сегодня» в store-N.db
 }) {
   const gates = new Map();
   let timer = null;
@@ -129,6 +131,15 @@ function createPerStoreDailyRunner({
         try {
           for (const storeId of stores.getStoreIds()) {
             if (isEnabled && !isEnabled(storeId)) continue;
+
+            // проверяем persisted-состояние до in-memory gate.
+            // Если задача уже успешно отработала сегодня (в этом процессе
+            // или до рестарта) — пропускаем; gate даже не трогаем.
+            if (persistState) {
+              const done = await SchedulerStateService.isDoneToday(storeId, name);
+              if (done) continue;
+            }
+
             let gate = gates.get(storeId);
             if (!gate) {
               gate = createDailyGate(maxAttempts);
@@ -140,6 +151,11 @@ function createPerStoreDailyRunner({
             try {
               await run(storeId);
               gate.onSuccess();
+              // Persist: с этого момента повторный запуск сегодня
+              // (даже после рестарта сервера) не произойдёт.
+              if (persistState) {
+                await SchedulerStateService.markDoneToday(storeId, name);
+              }
             } catch (err) {
               console.error(`[SCHEDULER][${name}][store ${storeId}] Ошибка:`, err);
               gate.onFailure();
@@ -153,7 +169,7 @@ function createPerStoreDailyRunner({
 
       console.log(
         `[SCHEDULER] ${name}: запланирован на ${targetHour}:${String(targetMinute).padStart(2, '0')} ` +
-        `(per-store, с догонялкой после сбоев)`
+        `(per-store${persistState ? ', persisted 1/день' : ', с догонялкой после сбоев'})`
       );
     },
     stop() {
@@ -667,6 +683,7 @@ const promotionCleanerRunner = createPerStoreDailyRunner({
   maxAttempts: envInt('PROMOTION_CLEAN_MAX_ATTEMPTS', 5, 1, 60),
   // Магазин включается флагом CLEAN_PROMOTIONS в .env.storeN
   isEnabled: (storeId) => stores.getStore(storeId).features.cleanPromotions,
+  persistState: true,   // 1 раз в день на магазин, переживает рестарт
   run: async (storeId) => {
     console.log(`[SCHEDULER] Запуск очистки акций [store ${storeId}]...`);
     const progressCallback = (text) => console.log(`[PROMOTION_CLEAN][store ${storeId}] ${text}`);
