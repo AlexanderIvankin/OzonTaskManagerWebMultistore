@@ -375,18 +375,21 @@ export const adminApi = {
   // === Заказы (админ) ===
 
   // Список заказов в очереди (awaiting_packaging).
-  // forceRefresh=false (по умолчанию) — детали заказов из memory/disk-кэша
-  //   (TTL 10 мин), бэк не дёргает Ozon N раз → страница грузится за ~1–2 сек.
-  // forceRefresh=true — принудительно свежие детали из Ozon (кнопка «Обновить»).
+  // forceRefresh — свежие детали заказов (TTL 10 мин); также сбрасывает
+  //   кэш списка (чтобы «🔄 Обновить» гарантированно получил свежак).
+  // forceListRefresh — свежий список заказов (TTL 2 мин), но детали из кэша.
+  //   Используется после bulk-assign (много заказов назначено разом —
+  //   список мог измениться, а детали остальных заказов не поменялись).
   getAwaitingOrders: (
     warehouseId?: string,
-    opts?: { forceRefresh?: boolean },
+    opts?: { forceRefresh?: boolean; forceListRefresh?: boolean },
   ) =>
     api
       .get("/admin/orders/awaiting", {
         params: {
           warehouseId,
           forceRefresh: opts?.forceRefresh ? "true" : undefined,
+          forceListRefresh: opts?.forceListRefresh ? "true" : undefined,
         },
       })
       .then((res) => res.data),

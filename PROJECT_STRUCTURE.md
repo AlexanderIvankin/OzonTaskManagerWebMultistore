@@ -1,9 +1,9 @@
 # Project Structure
 
-_Auto-generated: 2026-12-14 10:14:28 UTC_
+_Auto-generated: 2026-12-14 11:28:31 UTC_
 
 **Root:** `OzonTaskManagerWebMultistore`  
-**Files shown:** 241  
+**Files shown:** 242  
 **Directories shown:** 44
 
 ## Tree
@@ -90,6 +90,7 @@ OzonTaskManagerWebMultistore/
 │   │   │   ├── OrderDetailsCacheService.js
 │   │   │   ├── OrderPhotoService.js
 │   │   │   ├── OrderService.js
+│   │   │   ├── OrdersListCacheService.js
 │   │   │   ├── OzonService.js
 │   │   │   ├── PdfReturnsTableParser.js
 │   │   │   ├── ProductStatsService.js

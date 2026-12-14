@@ -214,23 +214,35 @@ export const OrdersManagement = () => {
   const [bulkStarting, setBulkStarting] = useState(false);
 
   const loadOrders = useCallback(
-    async (warehouseId?: string, forceRefresh = false) => {
+    async (
+      filterOverride?: string | null,
+      forceRefresh = false,
+      forceListRefresh = false,
+    ) => {
       setLoading(true);
       try {
-        // Явно переданный ID имеет приоритет (при смене фильтра state ещё
-        // не обновился); иначе берём текущий фильтр из state
-        const effectiveId =
-          warehouseId !== undefined
-            ? warehouseId
-            : warehouseFilter !== "all"
-              ? warehouseFilter
-              : undefined;
+        // filterOverride:
+        //   undefined → взять текущий warehouseFilter из state (mount, socket, assign)
+        //   null → "all" (явный сброс фильтра)
+        //   string → конкретный ID склада
+        // Раньше при смене фильтра с W1 на «all» передавался undefined,
+        // а внутри loadOrders это трактовалось как «возьми warehouseFilter
+        // из замыкания» — там был старый W1 (stale closure) → фильтр не
+        // сбрасывался. Теперь передаём "all" явно.
+        const targetFilter =
+          filterOverride === undefined
+            ? warehouseFilter
+            : filterOverride === null
+              ? "all"
+              : filterOverride;
+        const effectiveId = targetFilter !== "all" ? targetFilter : undefined;
         // forceRefresh=true → бэк идёт в Ozon за свежими деталями каждого
         //   заказа (кнопка «🔄 Обновить» — пользователь явно хочет актуальное).
         // forceRefresh=false → детали из memory/disk-кэша (TTL 10 мин),
         //   Ozon не дёргается → страница грузится за ~1–2 сек.
         const data = await adminApi.getAwaitingOrders(effectiveId, {
           forceRefresh,
+          forceListRefresh,
         });
         setOrders(data);
       } catch (err: any) {
@@ -256,6 +268,8 @@ export const OrdersManagement = () => {
   const handleWarehouseFilterChange = (value: string | null) => {
     const next = value ?? "all";
     setWarehouseFilter(next);
+    // Явно передаём значение (не undefined) — loadOrders не будет
+    // читать warehouseFilter из stale closure.
     loadOrders(next === "all" ? undefined : next); // forceRefresh = false → кэш
   };
 
@@ -381,7 +395,7 @@ export const OrdersManagement = () => {
           "order_unassigned",
         ].includes(n.type)
       ) {
-        loadOrders();   // кэш
+        loadOrders(); // кэш
       }
     });
     const offConnect = onSocketConnect(() => loadOrders());
@@ -487,9 +501,11 @@ export const OrdersManagement = () => {
   };
 
   const handleBulkCompleted = () => {
-    // Свежий список заказов — назначенные должны исчезнуть из очереди.
-    // forceRefresh=false → кэш. Детали оставшихся заказов не менялись.
-    loadOrders();
+    // После bulk-assign много заказов назначено разом — список мог
+    // измениться (новые заказы, назначенные исчезли). Детали оставшихся
+    // не менялись → берём из кэша (forceRefresh=false).
+    // forceListRefresh=true → свежий список из Ozon.
+    loadOrders(undefined, false, true);
   };
 
   return (
@@ -561,7 +577,7 @@ export const OrdersManagement = () => {
           <Button
             onClick={() => loadOrders(undefined, true)}
             disabled={loading}
-            title="Загрузить свежие детали заказов из Ozon (без кэша)"
+            title="Загрузить свежий список и детали из Ozon (без кэша)"
           >
             🔄 Обновить
           </Button>

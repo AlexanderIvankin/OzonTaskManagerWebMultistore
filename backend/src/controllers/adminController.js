@@ -674,7 +674,20 @@ exports.getAwaitingOrders = async (req, res, next) => {
   try {
     const storeId = req.storeId;
     const { warehouseId } = req.query;
-    const allOrders = await OzonService.fetchAwaitingOrders(storeId, warehouseId);
+
+    const forceRefresh =
+      req.query.forceRefresh === 'true' || req.query.forceRefresh === '1';
+    const forceListRefresh =
+      req.query.forceListRefresh === 'true' || req.query.forceListRefresh === '1';
+
+    // Список заказов: кэш (TTL 2 мин) по умолчанию, forceListRefresh или
+    // forceRefresh → свежий из Ozon. forceRefresh=true (кнопка «🔄 Обновить»)
+    // сбрасывает и list-кэш, и details-кэш — пользователь явно хочет актуальное.
+    const useListCache = !forceListRefresh && !forceRefresh;
+    // limit=undefined → default 100 в OzonService, opts — 4-м аргументом
+    const allOrders = await OzonService.fetchAwaitingOrders(
+      storeId, warehouseId, undefined, { useCache: useListCache }
+    );
 
     const db = getStoreDB(storeId);
     const assigned = await db.all('SELECT order_id FROM assignments WHERE status = "assigned"');
@@ -684,8 +697,6 @@ exports.getAwaitingOrders = async (req, res, next) => {
     // Фаза 1: детали всех заказов.
     // useCache=true — из memory/disk кэша (TTL 10 мин), Ozon не дёргаем.
     // forceRefresh=true (кнопка «Обновить») — принудительно свежие из Ozon.
-    const forceRefresh =
-      req.query.forceRefresh === 'true' || req.query.forceRefresh === '1';
     const useCache = !forceRefresh;
 
     const withDetails = [];

@@ -3,6 +3,7 @@ const config = require('../config');
 const stores = require('../config/stores');
 const debugMode = require('../debugMode');
 
+const OrdersListCacheService = require('./OrdersListCacheService');
 const OrderDetailsCacheService = require('./OrderDetailsCacheService');
 
 const API_URL = 'https://api-seller.ozon.ru';
@@ -257,8 +258,25 @@ class OzonService {
     }
   }
 
-  // --- Заказы в awaiting_packaging (с фильтром по складу и суффиксу) ---
-  static async fetchAwaitingOrders(storeId, warehouseId = null, limit = 100) {
+  /**
+   * Список заказов awaiting_packaging (с фильтром по складу и суффиксу).
+   *
+   * @param {string|number} storeId
+   * @param {string|null} [warehouseId]
+   * @param {number} [limit=100] — размер страницы Ozon API
+   * @param {object} [opts]
+   * @param {boolean} [opts.useCache=false]
+   *   • false (default) — свежий из Ozon (scheduler, forceRefresh);
+   *     результат всё равно пишется в кэш (обновляет его).
+   *   • true — UI-контроллер getAwaitingOrders: сначала memory-cache
+   *     (TTL 2 мин), при промахе Ozon + запись в кэш.
+   */
+  static async fetchAwaitingOrders(
+    storeId,
+    warehouseId = null,
+    limit = 100,
+    { useCache = false } = {}
+  ) {
     if (MOCK_MODE) {
       const mockOrders = [
         {
@@ -276,6 +294,17 @@ class OzonService {
         return mockOrders.filter(o => o.warehouse_id === String(warehouseId));
       }
       return mockOrders;
+    }
+
+    if (useCache) {
+      const cached = OrdersListCacheService.get(storeId, warehouseId);
+      if (cached) {
+        console.log(
+          `[Ozon][store ${storeId}] fetchAwaitingOrders (wh=${warehouseId || 'all'}): from cache ` +
+          `(${cached.length} orders)`
+        );
+        return cached;
+      }
     }
 
     const client = getClient(storeId);
@@ -326,6 +355,12 @@ class OzonService {
           });
         });
         console.log(`[Ozon][store ${storeId}] После фильтрации по суффиксу "${filterSuffix}" осталось ${allOrders.length} заказов`);
+      }
+
+      // Кэшируем результат (даже пустой массив — валидный ответ «нет заказов»).
+      // Свежий вызов (useCache: false) тоже перезаписывает кэш — обновляет его.
+      if (Array.isArray(allOrders)) {
+        OrdersListCacheService.set(storeId, warehouseId, allOrders);
       }
 
       return allOrders;

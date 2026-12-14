@@ -51,6 +51,40 @@ module.exports = {
   accessTokenExpiry: str('ACCESS_TOKEN_EXPIRY', '15m'),
   refreshTokenExpiry: str('REFRESH_TOKEN_EXPIRY', '30d'),
 
+  // --- In-memory кэш списка заказов (fetchAwaitingOrders) ---
+  // Только для UI-контроллера getAwaitingOrders (Очередь). Scheduler
+  // checkNewOrders и все прочие вызовы — мимо кэша.
+  ordersListCache: {
+    // TTL (сек). 120 — компромисс: постоянная перезагрузка страницы/фильтра
+    // берёт из кэша, свежие заказы появляются в UI с задержкой до 2 мин.
+    // Кнопка «🔄 Обновить» и завершение bulk — forceListRefresh=true
+    // (свежий список из Ozon).
+    ttlSec: int('ORDERS_LIST_CACHE_TTL_SEC', 120),
+  },
+
+  // --- Локальный кэш деталей заказа (getOrderDetails, диск) ---
+  orderDetailsCache: {
+    // TTL (минут). Чистится orderCacheCleanupRunner (раз в день).
+    // 10 минут — компромисс: UI-страницы ускоряются, а расхождение
+    // с Ozon (статус/состав) ограничено ~10 мин. Бизнес-логика
+    // (finish/assign/label) всегда без кэша, так что это только про UI.
+    ttlMin: int('ORDER_DETAILS_CACHE_TTL_MIN', 10),
+  },
+
+  // --- Локальный кэш картинок товаров (диск) ---
+  imagesCache: {
+    // TTL хранения (дней). Чистится orderCacheCleanupRunner.
+    // 7 дней — картинки товаров меняются редко, неделя покрывает сессию.
+    ttlDays: int('IMAGES_CACHE_TTL_DAYS', 7),
+  },
+
+  // --- Локальный кэш PDF-этикеток (диск) ---
+  labelsCache: {
+    // TTL хранения (дней). Чистится orderCacheCleanupRunner.
+    // 7 дней — этикетка нужна до отправки заказа, дальше архив неактуален.
+    ttlDays: int('LABELS_CACHE_TTL_DAYS', 7),
+  },
+
   // --- S3 (модели — общие для всех магазинов) ---
   s3: {
     endpoint: str('MODELS_S3_ENDPOINT'),
@@ -100,29 +134,6 @@ module.exports = {
     // TTL presigned URL при просмотре (сек). 5 мин — с запасом на медленный
     // интернет. Если дольше — фронт запросит список заново.
     presignTtlSec: int('ORDER_PHOTOS_PRESIGN_TTL_SEC', 300),
-  },
-
-  // --- Локальный кэш PDF-этикеток (диск) ---
-  labelsCache: {
-    // TTL хранения (дней). Чистится orderCacheCleanupRunner.
-    // 7 дней — этикетка нужна до отправки заказа, дальше архив неактуален.
-    ttlDays: int('LABELS_CACHE_TTL_DAYS', 7),
-  },
-
-  // --- Локальный кэш картинок товаров (диск) ---
-  imagesCache: {
-    // TTL хранения (дней). Чистится orderCacheCleanupRunner.
-    // 7 дней — картинки товаров меняются редко, неделя покрывает сессию.
-    ttlDays: int('IMAGES_CACHE_TTL_DAYS', 7),
-  },
-
-  // --- Локальный кэш деталей заказа (getOrderDetails, диск) ---
-  orderDetailsCache: {
-    // TTL (минут). Чистится orderCacheCleanupRunner (раз в день).
-    // 10 минут — компромисс: UI-страницы ускоряются, а расхождение
-    // с Ozon (статус/состав) ограничено ~10 мин. Бизнес-логика
-    // (finish/assign/label) всегда без кэша, так что это только про UI.
-    ttlMin: int('ORDER_DETAILS_CACHE_TTL_MIN', 10),
   },
 
   // --- Бэкапы БД (локально + S3) ---
