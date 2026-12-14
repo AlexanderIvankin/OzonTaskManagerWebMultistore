@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useSelector } from "react-redux";
 import { RootState } from "../../store";
 import { adminApi, Warehouse } from "../../api/admin";
@@ -213,6 +213,11 @@ export const OrdersManagement = () => {
   );
   const [bulkStarting, setBulkStarting] = useState(false);
 
+  // Защита от race conditions: при быстрых переключениях (W1 → all, W1 → W2
+  // → all и т.п.) ответы могут прийти в произвольном порядке. Гард позволяет
+  // применить только САМЫЙ СВЕЖИЙ запрос. Старые ответы игнорируются.
+  const loadOrdersRequestIdRef = useRef(0);
+
   const loadOrders = useCallback(
     async (
       filterOverride?: string | null,
@@ -220,6 +225,7 @@ export const OrdersManagement = () => {
       forceListRefresh = false,
     ) => {
       setLoading(true);
+      const myRequestId = ++loadOrdersRequestIdRef.current;
       try {
         // filterOverride:
         //   undefined → взять текущий warehouseFilter из state (mount, socket, assign)
@@ -244,11 +250,26 @@ export const OrdersManagement = () => {
           forceRefresh,
           forceListRefresh,
         });
+
+        // Stale check: пока запрос летел, пользователь мог переключить
+        // фильтр ещё раз — тогда в стейт нужно положить ответ СВЕЖЕГО
+        // запроса, а этот — проигнорировать.
+        if (myRequestId !== loadOrdersRequestIdRef.current) {
+          return;
+        }
+
         setOrders(data);
       } catch (err: any) {
+        if (myRequestId !== loadOrdersRequestIdRef.current) {
+          return; // stale error — не показываем
+        }
         toast.error(err.message || "Не удалось загрузить заказы");
       } finally {
-        setLoading(false);
+        // loading=false только если мы всё ещё актуальный запрос.
+        // Иначе (stale) — loading управляет более свежий.
+        if (myRequestId === loadOrdersRequestIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [warehouseFilter],
@@ -268,9 +289,9 @@ export const OrdersManagement = () => {
   const handleWarehouseFilterChange = (value: string | null) => {
     const next = value ?? "all";
     setWarehouseFilter(next);
-    // Явно передаём значение (не undefined) — loadOrders не будет
-    // читать warehouseFilter из stale closure.
-    loadOrders(next === "all" ? undefined : next); // forceRefresh = false → кэш
+    // Явно передаём "all" (не undefined) — loadOrders не будет читать
+    // warehouseFilter из stale closure (setState ещё не применился).
+    loadOrders(next);
   };
 
   // Фильтр «скрыть blacklisted»
