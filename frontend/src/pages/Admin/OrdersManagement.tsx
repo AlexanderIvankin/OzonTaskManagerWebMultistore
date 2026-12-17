@@ -723,8 +723,14 @@ export const OrdersManagement = () => {
                                   {productMatches.map((m, i) => (
                                     <Badge
                                       key={`${m.user_id}-${m.box_number}-${i}`}
-                                      variant="secondary"
-                                      className="h-auto max-w-full whitespace-normal break-words [overflow-wrap:anywhere] py-1 px-2 text-center text-xs"
+                                      className={cn(
+                                        "h-auto max-w-full whitespace-normal break-words [overflow-wrap:anywhere]",
+                                        "py-1 px-2 text-center text-xs font-semibold",
+                                        "bg-blue-600 hover:bg-blue-700 text-white",
+                                        "border border-blue-700/30",
+                                        "shadow-sm shadow-blue-600/20",
+                                        "transition-colors",
+                                      )}
                                     >
                                       {m.user_name} — ящик «{m.box_number}» (
                                       {m.quantity} шт.)
