@@ -59,11 +59,12 @@ class StorageService {
   // ------------------------------------------------------------------
 
   static async uploadZip(offerId, buffer, contentType = 'application/zip') {
+    const key = this.keyFor(offerId);
     const t0 = Date.now();
     try {
       await s3.send(new PutObjectCommand({
         Bucket: BUCKET,
-        Key: this.keyFor(offerId),
+        Key: key,
         Body: buffer,
         ContentType: contentType,
       }));
@@ -72,6 +73,7 @@ class StorageService {
       console.error(`[S3] PutObject ${key} FAILED after ${Date.now() - t0}ms:`, err.message);
       throw err;
     }
+    // сбросить локальный кэш (файл обновлён — старый кэш недействителен)
     this.invalidateCache(offerId);
   }
 
