@@ -191,6 +191,13 @@ export const OrderPhotosUpload = ({
     }
   };
 
+  // Определяем мобильный Яндекс.Браузер — у него бывают баги с multiple
+  const isYandexMobile = (() => {
+    if (typeof navigator === "undefined") return false;
+    const ua = navigator.userAgent || "";
+    return /YaBrowser/i.test(ua) && /Mobile/i.test(ua);
+  })();
+
   const remaining = maxFiles - photos.length;
   const needsPhotos = photos.length < 1;
 
@@ -279,7 +286,8 @@ export const OrderPhotosUpload = ({
             ref={inputRef}
             type="file"
             accept="image/jpeg,image/png,image/webp"
-            multiple
+            // На Яндекс.Браузере (моб.) multiple может ломать загрузку — убираем
+            {...(!isYandexMobile ? { multiple: true } : {})}
             onChange={handleFilesSelected}
             disabled={uploading}
             className="hidden"
