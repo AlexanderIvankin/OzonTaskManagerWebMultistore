@@ -152,12 +152,19 @@ class OrderPhotoService {
     const s3Key = this._buildKey(storeId, orderId, mime);
     const fileName = originalName || path.basename(s3Key);
 
-    await s3OrderPhotos.send(new PutObjectCommand({
-      Bucket: ORDER_PHOTOS_BUCKET,
-      Key: s3Key,
-      Body: buffer,
-      ContentType: mime,
-    }));
+    const t0 = Date.now();
+    try {
+      await s3OrderPhotos.send(new PutObjectCommand({
+        Bucket: ORDER_PHOTOS_BUCKET,
+        Key: s3Key,
+        Body: buffer,
+        ContentType: mime,
+      }));
+      console.log(`[S3] PutObject ${key}: ${Date.now() - t0}ms (${buffer.length} bytes)`);
+    } catch (err) {
+      console.error(`[S3] PutObject ${key} FAILED after ${Date.now() - t0}ms:`, err.message);
+      throw err;
+    }
 
     const uploadedAt = Date.now();
     const result = await db.run(

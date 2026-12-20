@@ -12,6 +12,12 @@ const s3 = new S3Client({
     secretAccessKey: process.env.MODELS_S3_SECRET_KEY,
   },
   forcePathStyle: true, // Beget требует path-style
+  // Явный таймаут на операции — если S3 висит, мы узнаем через 60 сек,
+  // а не через «сколько-то минут» (OS-level TCP timeout).
+  requestHandler: {
+    connectionTimeout: 10000,   // 10 сек на установку соединения
+    socketTimeout: 60000,       // 60 сек между чанками чтения/записи
+  },
 });
 
 // Префикс ключей моделей внутри бакета — по умолчанию ПУСТО.
@@ -57,6 +63,12 @@ if (hasSeparateBackupCreds) {
     region: backupRegion,
     credentials: { accessKeyId: backupKey, secretAccessKey: backupSecret },
     forcePathStyle: true,
+    // Явный таймаут на операции — если S3 висит, мы узнаем через 60 сек,
+    // а не через «сколько-то минут» (OS-level TCP timeout).
+    requestHandler: {
+      connectionTimeout: 10000,   // 10 сек на установку соединения
+      socketTimeout: 60000,       // 60 сек между чанками чтения/записи
+    },
   });
 
   // accessKey НЕ печатаем даже префиксом — он мелькает в pm2-логах,
@@ -111,6 +123,12 @@ if (ORDER_PHOTOS_BUCKET) {
       region,
       credentials: { accessKeyId: key, secretAccessKey: secret },
       forcePathStyle: true,
+      // Явный таймаут на операции — если S3 висит, мы узнаем через 60 сек,
+      // а не через «сколько-то минут» (OS-level TCP timeout).
+      requestHandler: {
+        connectionTimeout: 10000,   // 10 сек на установку соединения
+        socketTimeout: 60000,       // 60 сек между чанками чтения/записи
+      },
     });
     console.log(
       `[S3] Фото: отдельный клиент — endpoint=${endpoint}, bucket=${ORDER_PHOTOS_BUCKET}, ` +

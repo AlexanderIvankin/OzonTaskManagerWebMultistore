@@ -12,8 +12,6 @@ interface OrderPhotosUploadProps {
   onChanged: () => void;
 }
 
-const MAX_FILES = 3;
-const MAX_MB = 15;
 const ALLOWED_MIMES = ["image/jpeg", "image/png", "image/webp"];
 
 export const OrderPhotosUpload = ({
@@ -27,11 +25,25 @@ export const OrderPhotosUpload = ({
   const [deleting, setDeleting] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Сервер отдаёт limits в GET /user/orders/:id/photos → не хардкодим.
+  // Смена .env ORDER_PHOTOS_MAX_SIZE_MB=15 применяется без передеплоя фронта.
+  const [maxFiles, setMaxFiles] = useState(3);
+  const [maxSizeMb, setMaxSizeMb] = useState(15);
+
+  const [uploadingStage, setUploadingStage] = useState<
+    "idle" | "compress" | "upload"
+  >("idle");
+  const [uploadProgress, setUploadProgress] = useState(0); // 0..100
+
   const loadPhotos = async () => {
     setLoading(true);
     try {
       const data = await ordersApi.listMyOrderPhotos(orderId);
       setPhotos(data.photos);
+      if (data.limits) {
+        setMaxFiles(data.limits.maxFiles || 3);
+        setMaxSizeMb(data.limits.maxSizeMb || 15);
+      }
     } catch (err: any) {
       toast.error(
         err?.response?.data?.error ||
@@ -54,40 +66,68 @@ export const OrderPhotosUpload = ({
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
 
-    const remaining = MAX_FILES - photos.length;
+    const remaining = maxFiles - photos.length;
     if (remaining <= 0) {
-      toast.error(`Лимит ${MAX_FILES} фото уже достигнут. Удалите лишнее.`);
+      toast.error(`Лимит ${maxFiles} фото уже достигнут. Удалите лишнее.`);
       if (inputRef.current) inputRef.current.value = "";
       return;
     }
     const toUpload = files.slice(0, remaining);
     if (files.length > remaining) {
       toast.info(
-        `Загружаю только ${remaining} из ${files.length} — лимит ${MAX_FILES}`,
+        `Загружаю только ${remaining} из ${files.length} — лимит ${maxFiles}`,
       );
     }
 
-    // Клиентская валидация
+    // 1. MIME-проверка ДО сжатия (JS не умеет HEIC → JPEG без библиотек,
+    //    поэтому если формат не поддерживается браузером — сразу отказ)
     for (const f of toUpload) {
       if (!ALLOWED_MIMES.includes(f.type)) {
-        toast.error(`${f.name}: допустимы только JPEG, PNG, WebP`);
-        if (inputRef.current) inputRef.current.value = "";
-        return;
-      }
-      if (f.size > MAX_MB * 1024 * 1024) {
-        toast.error(`${f.name}: максимум ${MAX_MB} МБ`);
+        toast.error(
+          `${f.name}: допустимы только JPEG, PNG, WebP. ` +
+            `Если это фото с iPhone (HEIC) — в настройках камеры выберите «Наиболее совместимый» формат.`,
+        );
         if (inputRef.current) inputRef.current.value = "";
         return;
       }
     }
 
     setUploading(true);
+    setUploadingStage("compress");
     try {
-      // Сжимаем все фото параллельно (это canvas, работает в UI-потоке, но быстро)
+      // 2. Сжатие (телефонное фото 8-12 МБ → ~500-900 КБ)
       const compressed = await Promise.all(
         toUpload.map((f) => compressImage(f)),
       );
-      const res = await ordersApi.uploadOrderPhotos(orderId, compressed);
+
+      // 3. Размер-проверка ПОСЛЕ сжатия (а не до! 12 МБ фото → 800 КБ,
+      //    в лимит 15 МБ укладывается). Если compressImage вернул оригинал
+      //    (например, canvas не смог прочитать файл) — тут поймаем.
+      for (let i = 0; i < compressed.length; i++) {
+        const f = compressed[i];
+        const orig = toUpload[i];
+        if (f.size > maxSizeMb * 1024 * 1024) {
+          const sizeStr = (f.size / 1024 / 1024).toFixed(1);
+          toast.error(
+            f.size === orig.size
+              ? `${orig.name}: не удалось сжать (${sizeStr} МБ > ${maxSizeMb} МБ). ` +
+                  `Попробуйте другой формат или уменьшите фото.`
+              : `${orig.name}: после сжатия всё ещё ${sizeStr} МБ > ${maxSizeMb} МБ.`,
+          );
+          return;
+        }
+      }
+
+      // 4. Отправка
+      setUploadingStage("upload");
+      setUploadProgress(0);
+      const res = await ordersApi.uploadOrderPhotos(
+        orderId,
+        compressed,
+        (loaded, total) => {
+          setUploadProgress(total > 0 ? Math.round((loaded / total) * 100) : 0);
+        },
+      );
       toast.success(res.message || `Загружено ${toUpload.length} фото`);
       if (res.errors?.length) {
         toast.warning(
@@ -128,6 +168,8 @@ export const OrderPhotosUpload = ({
       }
     } finally {
       setUploading(false);
+      setUploadingStage("idle");
+      setUploadProgress(0);
       if (inputRef.current) inputRef.current.value = "";
     }
   };
@@ -149,7 +191,7 @@ export const OrderPhotosUpload = ({
     }
   };
 
-  const remaining = MAX_FILES - photos.length;
+  const remaining = maxFiles - photos.length;
   const needsPhotos = photos.length < 1;
 
   return (
@@ -170,7 +212,7 @@ export const OrderPhotosUpload = ({
           </span>{" "}
           Фото сборки{" "}
           <span className="ml-1 text-xs text-muted-foreground">
-            ({photos.length}/{MAX_FILES})
+            ({photos.length}/{maxFiles})
           </span>
         </div>
         {photoState.staffApprovalRequired && (
@@ -248,7 +290,13 @@ export const OrderPhotosUpload = ({
             onClick={() => inputRef.current?.click()}
             disabled={uploading || loading}
           >
-            {uploading ? "⏳ Загрузка..." : `📤 Добавить фото (${remaining})`}
+            {uploading
+              ? uploadingStage === "compress"
+                ? "⏳ Сжимаем..."
+                : uploadProgress > 0
+                  ? `⏳ Отправка ${uploadProgress}%`
+                  : "⏳ Отправка..."
+              : `📤 Добавить фото (${remaining})`}
           </Button>
         </>
       )}

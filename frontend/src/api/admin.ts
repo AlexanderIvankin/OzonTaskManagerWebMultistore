@@ -704,6 +704,7 @@ export const adminApi = {
         model: OfferModelRow;
       }>("/admin/models/upload", formData, {
         headers: { "Content-Type": "multipart/form-data" },
+        timeout: 0,   // ← без таймаута, как у photo upload
       })
       .then((res) => res.data);
   },

@@ -418,6 +418,7 @@ class ModelService {
    *   uploaderName — имя загрузившего (для текста оповещения).
    */
   static async uploadModel(rawOfferId, buffer, userId, uploadedFileName = null, { storeId = null, uploaderName = null } = {}) {
+    const t0 = Date.now();
     const offerId = normalizeOfferId(rawOfferId);
     if (!offerId) {
       const err = new Error(
@@ -427,51 +428,92 @@ class ModelService {
       throw err;
     }
 
-    const validation = validateUploadFile(uploadedFileName, buffer);
-
-    await StorageService.uploadZip(offerId, buffer);
-    const s3Key = StorageService.keyFor(offerId);
-    const fileName = StorageService.fileNameFor(offerId);
-
-    let etag = null;
-    try {
-      const stat = await StorageService.statZip(offerId);
-      if (stat) etag = stat.etag;
-    } catch (err) {
-      console.error(`[MODELS] Не удалось получить ETag ${offerId}:`, err.message);
-    }
-
-    const record = await OfferModel.set(offerId, {
-      s3Key, fileName,
-      fileSize: buffer.length,
-      uploadedBy: userId,
-      etag,
-    });
-
-    NotificationService.notifyStaff('model_uploaded', {
-      offerId,
-      fileName,
-      fileSize: buffer.length,
-      filesCount: validation.entries.length,
-      modelFiles: validation.modelFiles,
-      hasModelFiles: validation.hasModelFiles,
-      adminName: uploaderName,
-      adminId: userId,
-    }, { storeId });
-
-    // Оповещение сотрудникам с выданной моделью — в контексте магазина загрузчика.
-    await this.notifyModelUpdated(offerId, record, 'upload', { storeId });
-
     console.log(
-      `[MODELS] Модель ${offerId} загружена (${fileName}, ${buffer.length} байт, файлов: ${validation.entries.length}, модельных: ${validation.modelFiles.length}, etag: ${etag ? etag.slice(0, 12) + '…' : '—'})`
+      `[MODELS] uploadModel start: offerId=${offerId}, size=${buffer.length} B, file=${uploadedFileName || '—'}`
     );
-    return {
-      ...record,
-      entries: validation.entries,
-      modelFiles: validation.modelFiles,
-      hasModelFiles: validation.hasModelFiles,
-      totalUncompressed: validation.totalUncompressed,
-    };
+
+    try {
+      // 1. Валидация ZIP (CPU-bound)
+      const tv = Date.now();
+      const validation = validateUploadFile(uploadedFileName, buffer);
+      console.log(
+        `[MODELS] uploadModel ${offerId}: validated in ${Date.now() - tv}ms ` +
+        `(${validation.entries.length} entries, ${validation.modelFiles.length} model files)`
+      );
+
+      // 2. S3 PUT (может висеть при проблемах с S3)
+      const ts3 = Date.now();
+      await StorageService.uploadZip(offerId, buffer);
+      console.log(
+        `[MODELS] uploadModel ${offerId}: S3 PUT done in ${Date.now() - ts3}ms`
+      );
+
+      const s3Key = StorageService.keyFor(offerId);
+      const fileName = StorageService.fileNameFor(offerId);
+
+      // 3. S3 HEAD (лишний round-trip — тоже может висеть)
+      let etag = null;
+      const tHead = Date.now();
+      try {
+        const stat = await StorageService.statZip(offerId);
+        if (stat) etag = stat.etag;
+        console.log(
+          `[MODELS] uploadModel ${offerId}: S3 HEAD done in ${Date.now() - tHead}ms`
+        );
+      } catch (err) {
+        console.error(`[MODELS] Не удалось получить ETag ${offerId} (${Date.now() - tHead}ms):`, err.message);
+      }
+
+      // 4. DB write
+      const tDb = Date.now();
+      const record = await OfferModel.set(offerId, {
+        s3Key, fileName,
+        fileSize: buffer.length,
+        uploadedBy: userId,
+        etag,
+      });
+      console.log(
+        `[MODELS] uploadModel ${offerId}: DB write done in ${Date.now() - tDb}ms`
+      );
+
+      // 5. Оповещения (не критично, но логируем время)
+      const tNotif = Date.now();
+
+      NotificationService.notifyStaff('model_uploaded', {
+        offerId,
+        fileName,
+        fileSize: buffer.length,
+        filesCount: validation.entries.length,
+        modelFiles: validation.modelFiles,
+        hasModelFiles: validation.hasModelFiles,
+        adminName: uploaderName,
+        adminId: userId,
+      }, { storeId });
+
+      // Оповещение сотрудникам с выданной моделью — в контексте магазина загрузчика.
+      await this.notifyModelUpdated(offerId, record, 'upload', { storeId });
+      console.log(
+        `[MODELS] uploadModel ${offerId}: notifications in ${Date.now() - tNotif}ms`
+      );
+
+      console.log(
+        `[MODELS] uploadModel ${offerId}: TOTAL ${Date.now() - t0}ms`
+      );
+
+      return {
+        ...record,
+        entries: validation.entries,
+        modelFiles: validation.modelFiles,
+        hasModelFiles: validation.hasModelFiles,
+        totalUncompressed: validation.totalUncompressed,
+      };
+    } catch (err) {
+      console.error(
+        `[MODELS] uploadModel ${offerId}: FAILED after ${Date.now() - t0}ms:`,
+        err.message
+      );
+      throw err;
+    }
   }
 
   /**

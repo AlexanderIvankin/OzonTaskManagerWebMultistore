@@ -59,12 +59,19 @@ class StorageService {
   // ------------------------------------------------------------------
 
   static async uploadZip(offerId, buffer, contentType = 'application/zip') {
-    await s3.send(new PutObjectCommand({
-      Bucket: BUCKET,
-      Key: this.keyFor(offerId),
-      Body: buffer,
-      ContentType: contentType,
-    }));
+    const t0 = Date.now();
+    try {
+      await s3.send(new PutObjectCommand({
+        Bucket: BUCKET,
+        Key: this.keyFor(offerId),
+        Body: buffer,
+        ContentType: contentType,
+      }));
+      console.log(`[S3] PutObject ${key}: ${Date.now() - t0}ms (${buffer.length} bytes)`);
+    } catch (err) {
+      console.error(`[S3] PutObject ${key} FAILED after ${Date.now() - t0}ms:`, err.message);
+      throw err;
+    }
     this.invalidateCache(offerId);
   }
 

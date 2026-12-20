@@ -204,7 +204,11 @@ export const ordersApi = {
 
   // === Фото-подтверждение сборки заказа (S3) ===
   // Загрузка 1–3 фото перед завершением. Разрешено только для assigned.
-  uploadOrderPhotos: (orderId: string, files: File[]) => {
+  uploadOrderPhotos: (
+    orderId: string,
+    files: File[],
+    onProgress?: (loaded: number, total: number) => void,
+  ) => {
     const formData = new FormData();
     for (const f of files) formData.append("photos", f);
     return api
@@ -218,6 +222,11 @@ export const ordersApi = {
           // multipart/form-data с boundary.
           headers: { "Content-Type": undefined },
           timeout: 180000, // 3 файла × 15 МБ на медленном канале
+          onUploadProgress: (e) => {
+            if (onProgress && typeof e.total === "number" && e.total > 0) {
+              onProgress(e.loaded, e.total);
+            }
+          },
         },
       )
       .then((res) => res.data);
