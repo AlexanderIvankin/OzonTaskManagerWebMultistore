@@ -19,6 +19,11 @@ class Assignment {
     const db = getStoreDB(storeId);
     const photoRequired = opts.photoRequired ? 1 : 0;
     const photoStaffApprovalRequired = opts.photoStaffApprovalRequired ? 1 : 0;
+    // ВАЖНО: completed НЕ перезаписывается. Иначе повторное назначение
+    // (когда заказ уже завершён, но Ozon пропагирует статус, или кэш
+    // списка ещё отдаёт его) перетрёт completed → assigned, и заказ
+    // «потеряется» для CompletedOrders (earnings_history останется без
+    // matching assignment). См. инцидент 86447867-0233-3 (20.12).
     await db.run(
       `INSERT INTO assignments
          (order_id, user_id, assigned_at, status,
@@ -27,7 +32,10 @@ class Assignment {
        ON CONFLICT(order_id) DO UPDATE SET
          user_id = excluded.user_id,
          assigned_at = excluded.assigned_at,
-         status = excluded.status,
+         status = CASE
+           WHEN assignments.status = 'completed' THEN 'completed'
+           ELSE 'assigned'
+         END,
          photo_required = excluded.photo_required,
          photo_staff_approval_required = excluded.photo_staff_approval_required`,
       orderId, userId, Date.now(), photoRequired, photoStaffApprovalRequired

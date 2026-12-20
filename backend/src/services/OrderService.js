@@ -406,6 +406,18 @@ class OrderService {
       // Очистка старых состояний
       await this.clearOrderState(storeId, orderId);
 
+      // Защита от повторного назначения уже завершённого заказа.
+      // Инцидент 86447867-0233-3 (20.12): заказ завершён → кэш списка
+      // отдал его снова → админ назначил повторно → UPSERT перезаписал
+      // completed → assigned → cleanExpired снял assignment. Заработок
+      // остался без assignment. Двойная защита (эта + CASE в SQL выше).
+      const existingAssignment = await Assignment.getByOrderId(storeId, orderId);
+      if (existingAssignment && existingAssignment.status === 'completed') {
+        throw new Error(
+          `Заказ ${orderId} уже завершён — повторное назначение невозможно`
+        );
+      }
+
       // Назначение в БД (store-N.db)
       await Assignment.assign(storeId, orderId, userId, {
         photoRequired,

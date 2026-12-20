@@ -690,7 +690,13 @@ exports.getAwaitingOrders = async (req, res, next) => {
     );
 
     const db = getStoreDB(storeId);
-    const assigned = await db.all('SELECT order_id FROM assignments WHERE status = "assigned"');
+    // completed ТОЖЕ исключаем из очереди: заказ завершён, но Ozon может
+    // ещё отдавать его в fetchAwaitingOrders (пропагация 30с–5мин) или
+    // кэш списка (TTL 2 мин) ещё содержит его. Без этого админ видит
+    // завершённый заказ и может назначить повторно. Инцидент 86447867-0233-3.
+    const assigned = await db.all(
+      `SELECT order_id FROM assignments WHERE status IN ('assigned', 'completed')`
+    );
     const assignedSet = new Set(assigned.map(a => a.order_id));
     const freeOrders = allOrders.filter(order => !assignedSet.has(order.posting_number));
 
