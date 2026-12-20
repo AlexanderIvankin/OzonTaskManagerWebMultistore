@@ -160,9 +160,9 @@ class OrderPhotoService {
         Body: buffer,
         ContentType: mime,
       }));
-      console.log(`[S3] PutObject ${key}: ${Date.now() - t0}ms (${buffer.length} bytes)`);
+      console.log(`[S3] PutObject ${s3Key}: ${Date.now() - t0}ms (${buffer.length} bytes)`);
     } catch (err) {
-      console.error(`[S3] PutObject ${key} FAILED after ${Date.now() - t0}ms:`, err.message);
+      console.error(`[S3] PutObject ${s3Key} FAILED after ${Date.now() - t0}ms:`, err.message);
       throw err;
     }
 

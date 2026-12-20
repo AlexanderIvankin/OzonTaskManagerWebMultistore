@@ -1,10 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSelector } from "react-redux";
 import { RootState } from "../../store";
-import {
-  adminApi,
-  OfferModelRow,
-} from "../../api/admin";
+import { adminApi, OfferModelRow } from "../../api/admin";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,6 +57,7 @@ export const Models = () => {
   const [models, setModels] = useState<OfferModelRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0); // 0..100
   const [deleting, setDeleting] = useState<string | null>(null);
   const {
     states: modelStates,
@@ -140,8 +138,15 @@ export const Models = () => {
       return;
     }
     setUploading(true);
+    setUploadProgress(0);
     try {
-      const result = await adminApi.uploadModel(file, target);
+      const result = await adminApi.uploadModel(
+        file,
+        target,
+        (loaded, total) => {
+          setUploadProgress(Math.round((loaded / total) * 100));
+        },
+      );
       toast.success(result.message || `Модель ${target} загружена`);
       // Мягкая проверка содержимого: архив сохранён, но файлов-моделей внутри нет
       if (result.model?.hasModelFiles === false) {
@@ -162,6 +167,7 @@ export const Models = () => {
       );
     } finally {
       setUploading(false);
+      setUploadProgress(0);
     }
   };
 
@@ -290,7 +296,13 @@ export const Models = () => {
             </div>
           </div>
           <Button onClick={handleUpload} disabled={uploading || !file}>
-            {uploading ? "⏳ Загрузка…" : "📤 Загрузить в S3"}
+            {uploading
+              ? uploadProgress >= 100
+                ? "⏳ Обработка на сервере…"
+                : uploadProgress > 0
+                  ? `⏳ Загрузка ${uploadProgress}%`
+                  : "⏳ Загрузка…"
+              : "📤 Загрузить в S3"}
           </Button>
         </CardContent>
       </Card>

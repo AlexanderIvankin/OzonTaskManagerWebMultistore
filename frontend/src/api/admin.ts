@@ -694,7 +694,11 @@ export const adminApi = {
 
   // Загрузить/обновить zip для offer_id (offer_id можно не указывать —
   // тогда сервер возьмёт его из имени файла {offer_id}.zip)
-  uploadModel: (file: File, offerId?: string) => {
+  uploadModel: (
+    file: File,
+    offerId?: string,
+    onProgress?: (loaded: number, total: number) => void,
+  ) => {
     const formData = new FormData();
     formData.append("file", file);
     if (offerId) formData.append("offerId", offerId);
@@ -704,7 +708,12 @@ export const adminApi = {
         model: OfferModelRow;
       }>("/admin/models/upload", formData, {
         headers: { "Content-Type": "multipart/form-data" },
-        timeout: 0,   // ← без таймаута, как у photo upload
+        timeout: 0, // ← 500 МБ модель на медленном канале — без таймаута
+        onUploadProgress: (e) => {
+          if (onProgress && typeof e.total === "number" && e.total > 0) {
+            onProgress(e.loaded, e.total);
+          }
+        },
       })
       .then((res) => res.data);
   },
