@@ -15,7 +15,10 @@ import { toast } from "sonner";
 import { FillStatsDialog } from "./FillStatsDialog";
 import { OrderProductsList } from "./OrderProductsList";
 import { OrderPhotosUpload } from "./OrderPhotosUpload";
-import { useModelDownload } from "../hooks/useModelDownload";
+import {
+  useModelDownload,
+  clearDownloadedForOrder,
+} from "../hooks/useModelDownload";
 
 // Размер файла в человекочитаемом виде (МБ)
 const formatSize = (bytes: number | null | undefined) => {
@@ -31,12 +34,13 @@ interface OrderCardProps {
 
 export const OrderCard = ({ order, onOrderUpdated }: OrderCardProps) => {
   const [loading, setLoading] = useState(false);
-  // Скачивание моделей: индикаторы по offer_id (одноразовый токен + скачивание)
+  // Скачивание моделей: индикаторы по orderId (одноразовый токен + скачивание)
   const {
     states: modelStates,
     download: downloadModel,
+    cancel: cancelModel,
     isBusy: isModelBusy,
-  } = useModelDownload();
+  } = useModelDownload({ orderId: order.orderId });
 
   // DISABLE_MODELS=true в текущем магазине — скрываем блок моделей целиком.
   // Скачивание моделей доступно только там, где работа с моделями включена.
@@ -61,6 +65,14 @@ export const OrderCard = ({ order, onOrderUpdated }: OrderCardProps) => {
     setLoading(true);
     try {
       const result = await ordersApi.finishOrder(order.orderId);
+
+      // Чистим localStorage от «скачан» для моделей этого заказа.
+      // Заказ уйдёт в «Завершённые», модели там не показываются — но при
+      // следующем заказе с тем же offer_id сотрудник не должен видеть
+      // унаследованный «✅ Скачано». Семантика: статус «к этому заказу»,
+      // а не «вообще».
+      clearDownloadedForOrder(order.orderId);
+
       toast.success(
         `Заказ ${order.orderId} завершён! Заработок: ${result.earnings} руб.`,
         {
@@ -81,6 +93,11 @@ export const OrderCard = ({ order, onOrderUpdated }: OrderCardProps) => {
     setLoading(true);
     try {
       await ordersApi.cancelOrder(order.orderId);
+
+      // Заказ снят с сотрудника → модели больше не нужны.
+      // Чистим «скачано» для их offer_id (симметрично handleFinish).
+      clearDownloadedForOrder(order.orderId);
+
       toast.success(`Заказ ${order.orderId} отменён`);
       onOrderUpdated();
     } catch (err: any) {
@@ -152,28 +169,36 @@ export const OrderCard = ({ order, onOrderUpdated }: OrderCardProps) => {
 
       return (
         <div className="flex flex-col items-center mt-5 w-full min-w-0 px-2 gap-1">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={isBusy}
-            onClick={() => handleDownloadModel(offerId, model.fileName)}
-            title={`Скачать 3D-модель: ${model.fileName}${formatSize(model.fileSize)}`}
-            className="
-          h-auto min-w-0 max-w-full
-          whitespace-normal
-          flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5
-          text-center leading-tight
-          py-1.5 px-3
-        "
-          >
-            <span className="shrink-0">{label}</span>
-            {!isBusy && st?.phase !== "done" && (
-              <span className="text-muted-foreground break-all [overflow-wrap:anywhere] min-w-0">
-                ({model.fileName}
-                {formatSize(model.fileSize)})
-              </span>
+          <div className="flex items-center justify-center gap-1 min-w-0">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isBusy}
+              onClick={() => handleDownloadModel(offerId, model.fileName)}
+              title={`Скачать 3D-модель: ${model.fileName}${formatSize(model.fileSize)}`}
+              className="h-auto min-w-0 flex-initial whitespace-normal flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 text-center leading-tight py-1.5 px-3"
+            >
+              <span className="shrink-0">{label}</span>
+              {!isBusy && st?.phase !== "done" && (
+                <span className="text-muted-foreground [overflow-wrap:anywhere] min-w-0">
+                  ({model.fileName}
+                  {formatSize(model.fileSize)})
+                </span>
+              )}
+            </Button>
+            {isBusy && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => cancelModel(offerId)}
+                title="Отменить загрузку"
+                aria-label="Отменить загрузку"
+                className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive shrink-0"
+              >
+                ✕
+              </Button>
             )}
-          </Button>
+          </div>
 
           {st?.phase === "error" && (
             <p className="text-xs text-red-500 text-center break-all [overflow-wrap:anywhere] max-w-full">

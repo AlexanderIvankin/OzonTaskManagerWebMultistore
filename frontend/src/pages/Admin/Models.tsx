@@ -62,8 +62,15 @@ export const Models = () => {
   const {
     states: modelStates,
     download: downloadModel,
+    cancel: cancelModel,
     isBusy: isModelBusy,
-  } = useModelDownload();
+  } = useModelDownload({
+    // Админ-хранилище моделей: «скачано» — только в рамках сессии.
+    // F5 сбрасывает. localStorage не трогаем (там статусы сотрудника
+    // «скачал к заказу»; админу они не релевантны — модели глобальны
+    // и админ может вернуться через месяц).
+    persistToStorage: false,
+  });
   const [file, setFile] = useState<File | null>(null);
   const [offerId, setOfferId] = useState("");
 
@@ -475,7 +482,7 @@ export const Models = () => {
                       {m.uploaded_by_name || m.uploaded_by || "—"}
                     </TableCell>
                     <TableCell className="text-center">
-                      <div className="flex justify-center gap-2">
+                      <div className="flex items-center justify-center gap-1">
                         <Button
                           variant="outline"
                           size="sm"
@@ -495,6 +502,18 @@ export const Models = () => {
                             return "⬇️";
                           })()}
                         </Button>
+                        {isModelBusy(m.offer_id) && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => cancelModel(m.offer_id)}
+                            title="Отменить загрузку"
+                            aria-label="Отменить загрузку"
+                            className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
+                          >
+                            ✕
+                          </Button>
+                        )}
                         <Button
                           variant="destructive"
                           size="sm"
